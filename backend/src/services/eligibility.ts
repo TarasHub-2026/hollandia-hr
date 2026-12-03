@@ -110,18 +110,27 @@ export function checkEligibility(
   checks.push({ rule: 'Scheduling Block / Blackout Period', passed: blockPassed, isWarning: false, message: blockMsg });
 
   // ── 5. Document Validity ──────────────────────────────────────────────────
+  // Passport and employment contract: valid at least 4 months after the return date.
+  // Work permit: only flagged when it expires less than 4 months after the leave STARTS (or before it starts);
+  // a permit that expires soon after the return is fine.
   const returnDate = new Date(endDate); // return = day after leave ends; we use end date as ref
   const hardDeadline     = addMonths(returnDate, DOC_VALIDITY_HARD_MONTHS);
   const advisoryDeadline = addMonths(returnDate, DOC_VALIDITY_ADVISORY_MONTHS);
+  const permitDeadline   = addMonths(new Date(startDate), DOC_VALIDITY_HARD_MONTHS);
 
   const docItems = [
     { label: 'Passport',            expiry: docs.passportExpiry   ?? null },
-    { label: 'Work Permit',         expiry: docs.workPermitExpiry ?? null },
     { label: 'Employment Contract', expiry: docs.contractExpiry   ?? null },
   ];
 
   const docFailures: string[] = [];
   const docAdvisories: string[] = [];
+
+  if (docs.workPermitExpiry && docs.workPermitExpiry < permitDeadline) {
+    docFailures.push(
+      `Work Permit expires ${toISODate(docs.workPermitExpiry)}, which is less than 4 months after the leave starts (${toISODate(new Date(startDate))}).`
+    );
+  }
 
   for (const item of docItems) {
     if (!item.expiry) continue;
@@ -141,7 +150,7 @@ export function checkEligibility(
     passed: docFailures.length === 0,
     isWarning: false,
     message: docFailures.length === 0
-      ? 'All provided documents meet the 4-month validity requirement beyond the return date.'
+      ? 'All provided documents meet the 4-month rule (passport and contract: 4 months after return; work permit: 4 months after the leave starts).'
       : docFailures.join(' '),
   });
 

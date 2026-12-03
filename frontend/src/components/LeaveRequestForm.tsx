@@ -88,7 +88,7 @@ export default function LeaveRequestForm() {
               <div><label className='form-label'>Work Permit Expiry</label><input className='form-input' type='date' value={form.workPermitExpiry} onChange={e => set('workPermitExpiry', e.target.value)} /></div>
               <div><label className='form-label'>Contract Expiry</label><input className='form-input' type='date' value={form.contractExpiry} onChange={e => set('contractExpiry', e.target.value)} /></div>
             </div>
-            <p className='text-xs text-amber-600 bg-amber-50 px-3 py-2 rounded-lg'>📋 All documents must be valid for at least <strong>4 months</strong> after your return. Many airlines enforce a <strong>6-month</strong> passport validity rule.</p>
+            <p className='text-xs text-amber-600 bg-amber-50 px-3 py-2 rounded-lg'>📋 Passport and contract must be valid for at least <strong>4 months</strong> after your return; the work permit for at least <strong>4 months</strong> after the leave starts. Many airlines enforce a <strong>6-month</strong> passport validity rule.</p>
           </div>
           {eligResult && !submitted && <EligibilityResultCard result={eligResult} onClose={() => setEligResult(null)} />}
           <div className='flex gap-3'>

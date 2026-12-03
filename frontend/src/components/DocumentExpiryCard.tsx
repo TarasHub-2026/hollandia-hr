@@ -107,7 +107,7 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
       </div>
 
       <p className="text-[11px] text-gray-500">
-        Alerts start 6 months before expiry. For home-country leave, your passport and work permit must stay valid at least 4 months after you return. If you do not have a visa, leave it empty in My Profile.
+        Alerts start 6 months before expiry. For home-country leave, your passport must stay valid at least 4 months after you return, and your work permit at least 4 months after your leave starts. If you do not have a visa, leave it empty in My Profile.
       </p>
     </div>
   );

@@ -573,7 +573,7 @@ export default function IntegratedLeaveForm({ onSuccess, onNavigateRequests, blo
             {showTravel && (
               <div className="space-y-3 pt-2 border-t border-[#b6d7a8]">
                 <p className="font-bold flex items-center gap-1.5"><Info size={15} /> Travel documents (if travelling outside Canada)</p>
-                <p className="text-xs">Documents must stay valid for at least 4 months after your return date.</p>
+                <p className="text-xs">Passport and contract must stay valid for at least 4 months after your return date. The work permit must stay valid for at least 4 months after your leave starts.</p>
                 <input className="form-input" placeholder="Destination country" value={destination} onChange={e => setDestination(e.target.value)} />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div><label className="text-xs font-semibold">Passport expiry</label><input type="date" className="form-input" value={passportExpiry} onChange={e => setPassportExpiry(e.target.value)} /></div>
