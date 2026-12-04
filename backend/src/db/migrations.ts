@@ -457,6 +457,10 @@ export function runMigrations(): void {
     updated_at TEXT,
     PRIMARY KEY (year, week)
   )`);
+  // Total stems (which include the dumped stems) and dumped stems are uploaded separately; these record which ones were.
+  const stemCols = (db.prepare(`PRAGMA table_info(labour_stems)`).all() as { name: string }[]).map(c => c.name);
+  if (!stemCols.includes('produced_set')) db.exec(`ALTER TABLE labour_stems ADD COLUMN produced_set INTEGER NOT NULL DEFAULT 1`);
+  if (!stemCols.includes('dumped_set')) db.exec(`ALTER TABLE labour_stems ADD COLUMN dumped_set INTEGER NOT NULL DEFAULT 1`);
   db.exec(`CREATE TABLE IF NOT EXISTS labour_notes (
     id              TEXT PRIMARY KEY,
     year            INTEGER NOT NULL,

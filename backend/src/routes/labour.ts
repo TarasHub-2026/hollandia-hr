@@ -112,26 +112,40 @@ router.post('/contractors', (req: Request, res: Response) => {
   res.json({ weeks: list, skipped });
 });
 
-// PUT /api/labour/stems  { rows: [{ year, week, produced, dumped }] }  (one week typed in, or many uploaded)
+// PUT /api/labour/stems  { rows: [{ year, week, produced?, dumped? }] }
+// "produced" is the total stems, which include the dumped stems. Either number can be sent on its own:
+// a number that is left out keeps what was saved before, so total stems and dumped stems can be uploaded separately.
 router.put('/stems', (req: Request, res: Response) => {
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
   if (!rows || rows.length === 0) { res.status(400).json({ error: 'No stems to save.' }); return; }
-  const clean: { year: number; week: number; produced: number; dumped: number }[] = [];
+  const given = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '';
+  const clean: { year: number; week: number; produced: number | null; dumped: number | null }[] = [];
   for (const r of rows) {
     const year = int(r.year, 2000, 2100), week = int(r.week, 1, 53);
     if (!year || !week) continue;
-    const produced = Math.round(num(r.produced, 100000000)), dumped = Math.round(num(r.dumped, 100000000));
+    const produced = given(r.produced) ? Math.round(num(r.produced, 100000000)) : null;
+    const dumped = given(r.dumped) ? Math.round(num(r.dumped, 100000000)) : null;
+    if (produced === null && dumped === null) continue;
     clean.push({ year, week, produced, dumped });
   }
-  if (!clean.length) { res.status(400).json({ error: 'Each row needs a year and a week number (1 to 53).' }); return; }
+  if (!clean.length) { res.status(400).json({ error: 'Each row needs a year, a week number (1 to 53) and the total stems or the dumped stems.' }); return; }
   const now = new Date().toISOString();
   db.transaction(() => {
-    const up = db.prepare(`INSERT INTO labour_stems (year, week, produced, dumped, updated_at) VALUES (?,?,?,?,?)
-      ON CONFLICT(year, week) DO UPDATE SET produced = excluded.produced, dumped = excluded.dumped, updated_at = excluded.updated_at`);
-    for (const r of clean) up.run(r.year, r.week, r.produced, r.dumped, now);
+    const up = db.prepare(`INSERT INTO labour_stems (year, week, produced, dumped, produced_set, dumped_set, updated_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(year, week) DO UPDATE SET
+        produced = CASE WHEN excluded.produced_set = 1 THEN excluded.produced ELSE labour_stems.produced END,
+        produced_set = MAX(labour_stems.produced_set, excluded.produced_set),
+        dumped = CASE WHEN excluded.dumped_set = 1 THEN excluded.dumped ELSE labour_stems.dumped END,
+        dumped_set = MAX(labour_stems.dumped_set, excluded.dumped_set),
+        updated_at = excluded.updated_at`);
+    for (const r of clean) up.run(r.year, r.week, r.produced ?? 0, r.dumped ?? 0, r.produced === null ? 0 : 1, r.dumped === null ? 0 : 1, now);
   })();
-  logAudit(req, 'LABOUR_STEMS_SAVE', { targetType: 'labour', targetName: 'Stems',
-    details: clean.length === 1 ? `${clean[0].year} wk ${clean[0].week}: ${clean[0].produced.toLocaleString('en-CA')} produced, ${clean[0].dumped.toLocaleString('en-CA')} dumped` : `${clean.length} weeks saved` });
+  const what = clean.every(r => r.produced === null) ? 'Dumped stems' : clean.every(r => r.dumped === null) ? 'Total stems' : 'Stems';
+  const c0 = clean[0];
+  logAudit(req, 'LABOUR_STEMS_SAVE', { targetType: 'labour', targetName: what,
+    details: clean.length === 1
+      ? `${c0.year} wk ${c0.week}:${c0.produced !== null ? ` ${c0.produced.toLocaleString('en-CA')} total` : ''}${c0.dumped !== null ? ` ${c0.dumped.toLocaleString('en-CA')} dumped` : ''}`
+      : `${clean.length} weeks saved` });
   res.json({ saved: clean.length });
 });
 
@@ -142,7 +156,7 @@ interface Summary {
   headcount: number; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number;
   contractorHours: number; produced: number | null; dumped: number | null;
   amber: number; red: number; deptsOverLimit: number;
-  hasHours: boolean; hasContractors: boolean; hasStems: boolean;
+  hasHours: boolean; hasContractors: boolean; hasStems: boolean; hasDumped: boolean;
 }
 
 function summaries(where = '', params: unknown[] = []): Summary[] {
@@ -156,14 +170,14 @@ function summaries(where = '', params: unknown[] = []): Summary[] {
   const depts = db.prepare(`SELECT year, week, department, SUM(regular) AS reg, SUM(overtime) AS ot FROM labour_hours ${where} GROUP BY year, week, department`).all(...params) as
     { year: number; week: number; department: string; reg: number; ot: number }[];
   const contr = db.prepare(`SELECT year, week, SUM(total_hours) AS h FROM labour_contractors ${where} GROUP BY year, week`).all(...params) as { year: number; week: number; h: number }[];
-  const stems = db.prepare(`SELECT year, week, produced, dumped FROM labour_stems ${where}`).all(...params) as { year: number; week: number; produced: number; dumped: number }[];
+  const stems = db.prepare(`SELECT year, week, produced, dumped, produced_set AS ps, dumped_set AS ds FROM labour_stems ${where}`).all(...params) as { year: number; week: number; produced: number; dumped: number; ps: number; ds: number }[];
 
   const map = new Map<string, Summary>();
   const get = (k: WeekKey) => {
     let s = map.get(keyOf(k));
     if (!s) {
       s = { year: k.year, week: k.week, dateRange: null, headcount: 0, regular: 0, overtime: 0, unpaid: 0, worked: 0, otRatio: 0, contractorHours: 0,
-        produced: null, dumped: null, amber: 0, red: 0, deptsOverLimit: 0, hasHours: false, hasContractors: false, hasStems: false };
+        produced: null, dumped: null, amber: 0, red: 0, deptsOverLimit: 0, hasHours: false, hasContractors: false, hasStems: false, hasDumped: false };
       map.set(keyOf(k), s);
     }
     return s;
@@ -174,7 +188,11 @@ function summaries(where = '', params: unknown[] = []): Summary[] {
   }
   for (const d of depts) { const w = d.reg + d.ot; if (w > 0 && d.ot / w > LABOUR_OT_RATIO_LIMIT) get(d).deptsOverLimit++; }
   for (const c of contr) { const s = get(c); s.hasContractors = true; s.contractorHours = r2(c.h); }
-  for (const t of stems) { const s = get(t); s.hasStems = true; s.produced = t.produced; s.dumped = t.dumped; }
+  for (const t of stems) {
+    const s = get(t);
+    if (t.ps) { s.hasStems = true; s.produced = t.produced; }
+    if (t.ds) { s.hasDumped = true; s.dumped = t.dumped; }
+  }
   return [...map.values()].sort((a, b) => b.year - a.year || b.week - a.week);
 }
 
@@ -217,11 +235,12 @@ router.get('/week/:year/:week', (req: Request, res: Response) => {
 router.delete('/week/:year/:week', (req: Request, res: Response) => {
   const year = int(req.params.year, 2000, 2100), week = int(req.params.week, 1, 53);
   const part = String(req.query.part || 'all');
-  if (!year || !week || !['hours', 'contractors', 'stems', 'all'].includes(part)) { res.status(400).json({ error: 'Invalid request.' }); return; }
+  if (!year || !week || !['hours', 'contractors', 'stems', 'dumped', 'all'].includes(part)) { res.status(400).json({ error: 'Invalid request.' }); return; }
   db.transaction(() => {
     if (part === 'hours' || part === 'all') db.prepare(`DELETE FROM labour_hours WHERE year = ? AND week = ?`).run(year, week);
     if (part === 'contractors' || part === 'all') db.prepare(`DELETE FROM labour_contractors WHERE year = ? AND week = ?`).run(year, week);
     if (part === 'stems' || part === 'all') db.prepare(`DELETE FROM labour_stems WHERE year = ? AND week = ?`).run(year, week);
+    if (part === 'dumped') db.prepare(`UPDATE labour_stems SET dumped = 0, dumped_set = 0 WHERE year = ? AND week = ?`).run(year, week);
     if (part === 'all') db.prepare(`DELETE FROM labour_notes WHERE year = ? AND week = ?`).run(year, week);
   })();
   logAudit(req, 'LABOUR_WEEK_DELETE', { targetType: 'labour', targetName: `${year} week ${week}`, details: part === 'all' ? 'All data for the week removed' : `${part} removed` });

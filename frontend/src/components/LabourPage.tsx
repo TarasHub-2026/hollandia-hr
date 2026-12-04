@@ -15,7 +15,7 @@ const errMsg = (e: unknown, d: string) => (e as { response?: { data?: { error?: 
 const weekLabel = (w: { year: number; week: number; dateRange?: string | null }) => `${w.year} · Week ${w.week}${w.dateRange ? ` (${w.dateRange.replace(' - ', ' – ')})` : ''}`;
 const DUMPED_KEY = 'hollandia_labour_include_dumped';
 
-/** Stems used for efficiency: everything produced, or produced minus dumped when dumped stems are excluded. */
+/** Stems used for efficiency: the total stems (which include the dumped stems), or the total minus the dumped stems when "Excluded" is selected. */
 const stemsCounted = (w: LabourWeek, includeDumped: boolean) => (w.produced == null ? null : includeDumped ? w.produced : Math.max(0, w.produced - (w.dumped || 0)));
 const perHour = (stems: number | null, hours: number) => (stems != null && hours > 0 ? stems / hours : null);
 function efficiency(w: LabourWeek | null, includeDumped: boolean) {
@@ -45,12 +45,14 @@ const LevelBadge = ({ level }: { level: RiskLevel }) => level === 'red'
 
 // ── Upload ─────────────────────────────────────────────────────────────────
 
-type Kind = 'hours' | 'contractors' | 'stems';
+type Kind = 'hours' | 'contractors' | 'stems' | 'dumped';
 const KINDS: { id: Kind; title: string; hint: string }[] = [
   { id: 'hours', title: 'TA 100 hours', hint: 'Columns: Employee Code, Employee Name, Regular Hours, Overtime Hours, Unpaid Hours, Date Range, Week #, Department, Year (the TA 100 Time Records tab).' },
   { id: 'contractors', title: 'Contractor hours', hint: 'Columns: Date, Year, Week #, Number of Hours, Number of Contract Workers, Total Hours, Contractors, Department (the Contractors tab).' },
-  { id: 'stems', title: 'Stems produced & dumped', hint: 'Type one week below, or upload the Production In Stems tab (WEEK # with a column per year, then the dumped block), or columns Year, Week #, Stems Produced, Stems Dumped.' },
+  { id: 'stems', title: 'Total stems (incl. dumped)', hint: 'The total stems for the week, which include the dumped stems. Type one week below, or upload the Production In Stems tab (only the first block, the total stems, is read), or columns Year, Week #, Total Stems.' },
+  { id: 'dumped', title: 'Dumped stems', hint: 'The dumped stems for the week. Type one week below, or upload the Production In Stems tab (only the second block, the dumped stems, is read), or columns Year, Week #, Dumped Stems. When "Excluded" is selected they are taken off the total stems.' },
 ];
+const isStemKind = (k: Kind) => k === 'stems' || k === 'dumped';
 
 function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?: { year: number; week: number }) => void }) {
   const [kind, setKind] = useState<Kind>('hours');
@@ -59,11 +61,11 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const latest = weeks[0];
-  const [one, setOne] = useState({ year: String(latest?.year || new Date().getFullYear()), week: String(latest?.week || ''), produced: '', dumped: '' });
+  const [one, setOne] = useState({ year: String(latest?.year || new Date().getFullYear()), week: String(latest?.week || ''), value: '' });
 
   const parsed: Parsed<HoursRow | ContractorRow | StemsRow> | null = useMemo(() => {
     if (!text.trim()) return null;
-    return kind === 'hours' ? parseHours(text) : kind === 'contractors' ? parseContractors(text) : parseStems(text);
+    return kind === 'hours' ? parseHours(text) : kind === 'contractors' ? parseContractors(text) : parseStems(text, kind === 'stems' ? 'total' : 'dumped');
   }, [text, kind]);
 
   // What the upload holds, week by week, and which weeks are already in the app (they will be replaced).
@@ -76,13 +78,16 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
       p.rows++;
       if (kind === 'hours') { const h = r as HoursRow; const c = h.code.replace(/^0+(?=\d)/, ''); if (p.seen.has(c)) p.dup++; else { p.seen.add(c); p.a += h.regular + h.overtime; p.b += h.overtime; } }
       else if (kind === 'contractors') { p.a += (r as ContractorRow).totalHours; }
-      else { p.a = (r as StemsRow).produced; p.b = (r as StemsRow).dumped; }
+      else if (kind === 'stems') { p.a = (r as StemsRow).produced ?? 0; }
+      else { p.a = (r as StemsRow).dumped ?? 0; }
       m.set(k, p);
     }
     return [...m.values()].sort((x, y) => y.year - x.year || y.week - x.week).map(p => {
       const have = weeks.find(w => w.year === p.year && w.week === p.week);
-      const exists = !!have && (kind === 'hours' ? have.hasHours : kind === 'contractors' ? have.hasContractors : have.hasStems);
-      return { ...p, exists };
+      const exists = !!have && (kind === 'hours' ? have.hasHours : kind === 'contractors' ? have.hasContractors : kind === 'stems' ? have.hasStems : have.hasDumped);
+      // Dumped stems more than the total stems already saved for that week are almost certainly a mistake.
+      const tooMany = kind === 'dumped' && !!have?.hasStems && p.a > (have.produced || 0);
+      return { ...p, exists, tooMany };
     });
   }, [parsed, weeks, kind]);
 
@@ -101,7 +106,7 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
         setMsg({ ok: true, text: `Saved contractor hours for ${r.weeks.length} week(s).` });
       } else {
         const r = await labourApi.saveStems(parsed.rows as StemsRow[]);
-        setMsg({ ok: true, text: `Saved stems for ${r.saved} week(s).` });
+        setMsg({ ok: true, text: `Saved ${kind === 'stems' ? 'total stems' : 'dumped stems'} for ${r.saved} week(s).` });
       }
       const top = preview[0];
       reset(); onSaved(top ? { year: top.year, week: top.week } : undefined);
@@ -111,14 +116,20 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
   const saveOne = async (e: React.FormEvent) => {
     e.preventDefault();
     const year = parseInt(one.year, 10), week = parseInt(one.week, 10);
-    const produced = Math.round(parseFloat(one.produced.replace(/,/g, '')) || 0), dumped = Math.round(parseFloat(one.dumped.replace(/,/g, '')) || 0);
+    const value = Math.round(parseFloat(one.value.replace(/,/g, '')));
     if (!year || !week || week < 1 || week > 53) { setMsg({ ok: false, text: 'Enter the year and a week number from 1 to 53.' }); return; }
-    if (dumped > produced) { setMsg({ ok: false, text: 'Dumped stems cannot be more than the stems produced.' }); return; }
-    const have = weeks.find(w => w.year === year && w.week === week && w.hasStems);
-    if (have && !confirm(`Week ${week} of ${year} already has stems (${n0(have.produced || 0)} produced). Replace them?`)) return;
+    if (!Number.isFinite(value) || value < 0) { setMsg({ ok: false, text: `Enter the ${kind === 'stems' ? 'total stems' : 'dumped stems'}.` }); return; }
+    const have = weeks.find(w => w.year === year && w.week === week);
+    if (kind === 'dumped' && have?.hasStems && value > (have.produced || 0)) { setMsg({ ok: false, text: `Dumped stems cannot be more than the total stems for that week (${n0(have.produced || 0)}).` }); return; }
+    if (kind === 'stems' && have?.hasDumped && value < (have.dumped || 0)) { setMsg({ ok: false, text: `The total stems include the dumped stems, so they cannot be less than the ${n0(have.dumped || 0)} dumped stems saved for that week.` }); return; }
+    const already = kind === 'stems' ? have?.hasStems && have.produced : have?.hasDumped && have.dumped;
+    if (already != null && already !== false && !confirm(`Week ${week} of ${year} already has ${n0(Number(already))} ${kind === 'stems' ? 'total' : 'dumped'} stems. Replace them?`)) return;
     setBusy(true); setMsg(null);
-    try { await labourApi.saveStems([{ year, week, produced, dumped }]); setMsg({ ok: true, text: `Saved stems for ${year} week ${week}.` }); setOne(o => ({ ...o, produced: '', dumped: '' })); onSaved({ year, week }); }
-    catch (er) { setMsg({ ok: false, text: errMsg(er, 'Could not save') }); }
+    try {
+      await labourApi.saveStems([kind === 'stems' ? { year, week, produced: value } : { year, week, dumped: value }]);
+      setMsg({ ok: true, text: `Saved ${kind === 'stems' ? 'total' : 'dumped'} stems for ${year} week ${week}.` });
+      setOne(o => ({ ...o, value: '' })); onSaved({ year, week });
+    } catch (er) { setMsg({ ok: false, text: errMsg(er, 'Could not save') }); }
     finally { setBusy(false); }
   };
 
@@ -126,18 +137,18 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
     <div className="card p-4 md:p-5 space-y-4">
       <div className="flex flex-wrap gap-2">
         {KINDS.map(k => (
-          <button key={k.id} type="button" onClick={() => { setKind(k.id); reset(); setMsg(null); }}
+          <button key={k.id} type="button" onClick={() => { setKind(k.id); reset(); setMsg(null); setOne(o => ({ ...o, value: '' })); }}
             className={`px-3 py-1.5 rounded-lg text-sm font-semibold border ${kind === k.id ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>{k.title}</button>
         ))}
       </div>
       <p className="text-xs text-gray-500">{KINDS.find(k => k.id === kind)!.hint} Uploading a week again <strong>replaces</strong> that week.</p>
 
-      {kind === 'stems' && (
-        <form onSubmit={saveOne} className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end rounded-lg bg-gray-50 border border-gray-200 p-3">
+      {isStemKind(kind) && (
+        <form onSubmit={saveOne} className="grid grid-cols-2 md:grid-cols-4 gap-2 items-end rounded-lg bg-gray-50 border border-gray-200 p-3">
           <label className="text-xs font-semibold text-gray-600">Year<input className="form-input mt-1" inputMode="numeric" value={one.year} onChange={e => setOne({ ...one, year: e.target.value })} /></label>
           <label className="text-xs font-semibold text-gray-600">Week #<input className="form-input mt-1" inputMode="numeric" value={one.week} onChange={e => setOne({ ...one, week: e.target.value })} /></label>
-          <label className="text-xs font-semibold text-gray-600">Stems produced<input className="form-input mt-1" inputMode="numeric" value={one.produced} onChange={e => setOne({ ...one, produced: e.target.value })} placeholder="e.g. 665,145" /></label>
-          <label className="text-xs font-semibold text-gray-600">Stems dumped<input className="form-input mt-1" inputMode="numeric" value={one.dumped} onChange={e => setOne({ ...one, dumped: e.target.value })} placeholder="e.g. 62,115" /></label>
+          <label className="text-xs font-semibold text-gray-600">{kind === 'stems' ? 'Total stems (incl. dumped)' : 'Dumped stems'}
+            <input className="form-input mt-1" inputMode="numeric" value={one.value} onChange={e => setOne({ ...one, value: e.target.value })} placeholder={kind === 'stems' ? 'e.g. 665,145' : 'e.g. 62,115'} /></label>
           <button className="btn-primary justify-center" disabled={busy}>Save week</button>
         </form>
       )}
@@ -161,7 +172,8 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
                 <th className="px-3 py-2">Week</th>
                 {kind === 'hours' && <><th className="px-3 py-2 text-right">Employees</th><th className="px-3 py-2 text-right">Hours worked</th><th className="px-3 py-2 text-right">Overtime</th></>}
                 {kind === 'contractors' && <><th className="px-3 py-2 text-right">Days</th><th className="px-3 py-2 text-right">Contractor hours</th></>}
-                {kind === 'stems' && <><th className="px-3 py-2 text-right">Produced</th><th className="px-3 py-2 text-right">Dumped</th></>}
+                {kind === 'stems' && <th className="px-3 py-2 text-right">Total stems (incl. dumped)</th>}
+                {kind === 'dumped' && <th className="px-3 py-2 text-right">Dumped stems</th>}
                 <th className="px-3 py-2"></th>
               </tr></thead>
               <tbody className="divide-y divide-gray-100">
@@ -170,8 +182,11 @@ function UploadPanel({ weeks, onSaved }: { weeks: LabourWeek[]; onSaved: (focus?
                     <td className="px-3 py-1.5 font-medium">{p.year} · Wk {p.week}</td>
                     {kind === 'hours' && <><td className="px-3 py-1.5 text-right">{p.seen.size}{p.dup > 0 && <span className="ml-1 text-amber-700" title="Repeated rows are counted once">(+{p.dup} repeated)</span>}</td><td className="px-3 py-1.5 text-right">{n2(p.a)}</td><td className="px-3 py-1.5 text-right">{n2(p.b)}</td></>}
                     {kind === 'contractors' && <><td className="px-3 py-1.5 text-right">{p.rows}</td><td className="px-3 py-1.5 text-right">{n2(p.a)}</td></>}
-                    {kind === 'stems' && <><td className="px-3 py-1.5 text-right">{n0(p.a)}</td><td className="px-3 py-1.5 text-right">{n0(p.b)}</td></>}
-                    <td className="px-3 py-1.5 text-right">{p.exists && <span className="text-amber-700 font-semibold">Will replace</span>}</td>
+                    {isStemKind(kind) && <td className="px-3 py-1.5 text-right">{n0(p.a)}</td>}
+                    <td className="px-3 py-1.5 text-right">
+                      {p.tooMany && <span className="text-red-600 font-semibold mr-2">More than the total stems</span>}
+                      {p.exists && <span className="text-amber-700 font-semibold">Will replace</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -216,7 +231,7 @@ function WeekView({ detail, limits, includeDumped, canEdit, onChanged, onDeleted
   const shown = showAll ? detail.employees : flagged;
   const notesBy = (code: string) => detail.notes.filter(n => n.code === code);
   const totalHours = s.worked + s.contractorHours;
-  const missing = [!s.hasHours && 'TA 100 hours', !s.hasContractors && 'contractor hours', !s.hasStems && 'stems'].filter(Boolean) as string[];
+  const missing = [!s.hasHours && 'TA 100 hours', !s.hasContractors && 'contractor hours', !s.hasStems && 'total stems', !s.hasDumped && 'dumped stems'].filter(Boolean) as string[];
 
   const addNote = async (code: string) => {
     if (!noteText.trim()) return;
@@ -244,8 +259,8 @@ function WeekView({ detail, limits, includeDumped, canEdit, onChanged, onDeleted
             sub={<><Change now={e.emp} before={p.emp} label="vs last week" /><Change now={e.emp} before={ly.emp} label="vs last year" /></>} />
           <Stat icon={<HardHat size={18} />} tone="bg-blue-50 text-blue-700" label="Stems per labour hour (with contractors)" value={e.blended == null ? '–' : n1(e.blended)}
             sub={<><Change now={e.blended} before={p.blended} label="vs last week" /><Change now={e.blended} before={ly.blended} label="vs last year" /></>} />
-          <Stat icon={<Flower2 size={18} />} tone="bg-pink-50 text-pink-700" label={includeDumped ? 'Stems counted (produced)' : 'Stems counted (produced − dumped)'} value={e.stems == null ? '–' : n0(e.stems)}
-            sub={s.produced != null ? <span className="text-[11px] text-gray-500">{n0(s.produced)} produced · {n0(s.dumped || 0)} dumped ({s.produced ? pct((s.dumped || 0) / s.produced) : '0%'})</span> : undefined} />
+          <Stat icon={<Flower2 size={18} />} tone="bg-pink-50 text-pink-700" label={includeDumped ? 'Stems counted (total, incl. dumped)' : 'Stems counted (total − dumped)'} value={e.stems == null ? '–' : n0(e.stems)}
+            sub={s.produced != null ? <span className="text-[11px] text-gray-500">{n0(s.produced)} total · {s.hasDumped ? `${n0(s.dumped || 0)} dumped (${s.produced ? pct((s.dumped || 0) / s.produced) : '0%'})` : 'dumped stems not uploaded'}</span> : undefined} />
           <Stat icon={<Clock size={18} />} tone="bg-violet-50 text-violet-700" label="Labour hours" value={n1(totalHours)}
             sub={<span className="text-[11px] text-gray-500">{n1(s.worked)} employees ({s.headcount} people) · {n1(s.contractorHours)} contractors{totalHours ? ` (${pct(s.contractorHours / totalHours)})` : ''}</span>} />
         </div>
@@ -356,6 +371,8 @@ export default function LabourPage() {
   const [limits, setLimits] = useState<LabourLimits>({ otRatio: 0.05, otAmberHours: 8, workedRedHours: 60 });
   const [sel, setSel] = useState<string>('');
   const [detail, setDetail] = useState<LabourWeekDetail | null>(null);
+  // Bumped after every reload of the weeks, so the open week is fetched again (an upload can change it).
+  const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -366,7 +383,7 @@ export default function LabourPage() {
     setLoading(true); setError('');
     try {
       const r = await labourApi.weeks();
-      setWeeks(r.weeks); setLimits(r.limits);
+      setWeeks(r.weeks); setLimits(r.limits); setVersion(v => v + 1);
       setSel(cur => focus ? `${focus.year}-${focus.week}` : cur && r.weeks.some(w => `${w.year}-${w.week}` === cur) ? cur : r.weeks[0] ? `${r.weeks[0].year}-${r.weeks[0].week}` : '');
       if (!r.weeks.length) setUploadOpen(true);
     } catch (e) { setError(errMsg(e, 'Could not load the labour data')); }
@@ -378,7 +395,7 @@ export default function LabourPage() {
     if (!sel) { setDetail(null); return; }
     const [y, w] = sel.split('-').map(Number);
     labourApi.week(y, w).then(setDetail).catch(e => setError(errMsg(e, 'Could not load the week')));
-  }, [sel]);
+  }, [sel, version]);
   useEffect(() => { loadDetail(); }, [loadDetail]);
 
   return (
@@ -409,8 +426,8 @@ export default function LabourPage() {
             <div className="ml-auto flex items-center gap-2 text-sm">
               <span className="text-gray-600">Dumped stems:</span>
               <div className="flex rounded-lg overflow-hidden border border-gray-200">
-                <button className={`px-3 py-1.5 ${includeDumped ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`} onClick={() => setIncludeDumped(true)} title="Stems per hour uses all stems produced">Included</button>
-                <button className={`px-3 py-1.5 ${!includeDumped ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`} onClick={() => setIncludeDumped(false)} title="Stems per hour uses stems produced minus dumped stems">Excluded</button>
+                <button className={`px-3 py-1.5 ${includeDumped ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`} onClick={() => setIncludeDumped(true)} title="Stems per hour uses the total stems, which include the dumped stems">Included</button>
+                <button className={`px-3 py-1.5 ${!includeDumped ? 'bg-brand-600 text-white' : 'bg-white text-gray-600'}`} onClick={() => setIncludeDumped(false)} title="Stems per hour uses the total stems minus the dumped stems">Excluded</button>
               </div>
             </div>
           </div>
@@ -418,7 +435,7 @@ export default function LabourPage() {
           {detail?.summary && <WeekView key={sel} detail={detail} limits={limits} includeDumped={includeDumped} canEdit={canEdit} onChanged={loadDetail} onDeleted={() => loadWeeks()} />}
 
           <WeeklyTable weeks={weeks} limits={limits} includeDumped={includeDumped} selected={sel} onPick={k => { setSel(k); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-          <p className="text-[11px] text-gray-400">Hours worked = regular + overtime hours (unpaid hours are not counted). Stems per labour hour (with contractors) adds the contractor hours. Red: {limits.workedRedHours} or more hours worked in the week. Amber: {limits.otAmberHours} or more overtime hours. Departments are flagged above {pct(limits.otRatio)} overtime.</p>
+          <p className="text-[11px] text-gray-400">Hours worked = regular + overtime hours (unpaid hours are not counted). Total stems include the dumped stems; with "Excluded" selected, the uploaded dumped stems are taken off the total. Stems per labour hour (with contractors) adds the contractor hours. Red: {limits.workedRedHours} or more hours worked in the week. Amber: {limits.otAmberHours} or more overtime hours. Departments are flagged above {pct(limits.otRatio)} overtime.</p>
         </>
       )}
     </div>
@@ -437,7 +454,7 @@ function WeeklyTable({ weeks, limits, includeDumped, selected, onPick }: { weeks
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-white shadow-sm"><tr className="text-left text-xs text-gray-500">
             <th className="px-3 py-2">Week</th><th className="px-3 py-2 text-right">People</th><th className="px-3 py-2 text-right">Hours worked</th><th className="px-3 py-2 text-right">Contractor h</th>
-            <th className="px-3 py-2 text-right">Stems</th><th className="px-3 py-2 text-right">Dumped</th><th className="px-3 py-2 text-right">Stems/h</th><th className="px-3 py-2 text-right">Stems/h incl. contr.</th>
+            <th className="px-3 py-2 text-right">{includeDumped ? 'Total stems' : 'Stems (total − dumped)'}</th><th className="px-3 py-2 text-right">Dumped</th><th className="px-3 py-2 text-right">Stems/h</th><th className="px-3 py-2 text-right">Stems/h incl. contr.</th>
             <th className="px-3 py-2 text-right">OT %</th><th className="px-3 py-2 text-right">Red</th><th className="px-3 py-2 text-right">Amber</th>
           </tr></thead>
           <tbody className="divide-y divide-gray-50">

@@ -1,4 +1,4 @@
-import { api } from './client';
+﻿import { api } from './client';
 
 export interface LabourLimits { otRatio: number; otAmberHours: number; workedRedHours: number }
 export interface LabourWeek {
@@ -6,7 +6,7 @@ export interface LabourWeek {
   headcount: number; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number;
   contractorHours: number; produced: number | null; dumped: number | null;
   amber: number; red: number; deptsOverLimit: number;
-  hasHours: boolean; hasContractors: boolean; hasStems: boolean;
+  hasHours: boolean; hasContractors: boolean; hasStems: boolean; hasDumped: boolean;
 }
 export type RiskLevel = 'red' | 'amber' | 'ok';
 export interface LabourEmployee { code: string; name: string; department: string; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number; level: RiskLevel }
@@ -20,7 +20,8 @@ export interface LabourWeekDetail {
 
 export interface HoursRow { year: number; week: number; code: string; name: string; department: string; regular: number; overtime: number; unpaid: number; dateRange: string }
 export interface ContractorRow { year: number; week: number; date: string; agency: string; department: string; workers: number; totalHours: number }
-export interface StemsRow { year: number; week: number; produced: number; dumped: number }
+/** produced = total stems, which include the dumped stems. Leave a number out to keep what was saved before. */
+export interface StemsRow { year: number; week: number; produced?: number; dumped?: number }
 
 export const labourApi = {
   weeks: () => api.get<{ limits: LabourLimits; weeks: LabourWeek[] }>('/api/labour/weeks').then(r => r.data),
@@ -28,12 +29,12 @@ export const labourApi = {
   uploadHours: (rows: HoursRow[]) => api.post<{ weeks: { year: number; week: number; employees: number }[]; rows: number; duplicates: number; skipped: number; replaced: number }>('/api/labour/hours', { rows }).then(r => r.data),
   uploadContractors: (rows: ContractorRow[]) => api.post<{ weeks: { year: number; week: number; hours: number }[]; skipped: number }>('/api/labour/contractors', { rows }).then(r => r.data),
   saveStems: (rows: StemsRow[]) => api.put<{ saved: number }>('/api/labour/stems', { rows }).then(r => r.data),
-  deleteWeek: (year: number, week: number, part: 'hours' | 'contractors' | 'stems' | 'all') => api.delete(`/api/labour/week/${year}/${week}`, { params: { part } }).then(r => r.data),
+  deleteWeek: (year: number, week: number, part: 'hours' | 'contractors' | 'stems' | 'dumped' | 'all') => api.delete(`/api/labour/week/${year}/${week}`, { params: { part } }).then(r => r.data),
   addNote: (year: number, week: number, code: string, note: string) => api.post<LabourNote>('/api/labour/notes', { year, week, code, note }).then(r => r.data),
   deleteNote: (id: string) => api.delete(`/api/labour/notes/${id}`).then(r => r.data),
 };
 
-// ── Reading the files HR already has (CSV download or cells pasted from Google Sheets) ──
+// â”€â”€ Reading the files HR already has (CSV download or cells pasted from Google Sheets) â”€â”€
 
 import { parseCsv } from '../components/ImportEmployeesModal';
 
@@ -104,47 +105,47 @@ export function parseContractors(text: string): Parsed<ContractorRow> {
 }
 
 /**
- * Stems, either as simple columns (Year, Week #, Stems Produced, Stems Dumped) or as the "Production In Stems" tab:
- * a WEEK # column followed by one column per year for stems produced, then a second WEEK # block with the dumped stems.
+ * Total stems (which include the dumped stems) or dumped stems, uploaded separately.
+ * Accepts simple columns (Year, Week #, Total Stems or Dumped Stems) or the "Production In Stems" tab: a WEEK # column
+ * followed by one column per year with the total stems, then a second WEEK # block with the dumped stems.
+ * In "total" mode only the total stems are read; in "dumped" mode only the dumped stems.
  */
-export function parseStems(text: string): Parsed<StemsRow> {
+export function parseStems(text: string, mode: 'total' | 'dumped'): Parsed<StemsRow> {
   const t = parseTable(text);
-  const h = headers(t, { year: ['year'], week: WEEK, produced: ['stemsproduced', 'produced', 'totalstems', 'stems'], dumped: ['stemsdumped', 'dumped', 'dumpedstems'] });
+  const h = headers(t, { year: ['year'], week: WEEK, total: ['totalstems', 'stemsproduced', 'produced', 'stems', 'sumoftotalstems', 'total'], dumped: ['dumpedstems', 'stemsdumped', 'dumped'] });
   if (!h) return { rows: [], ignored: 0, error: 'No heading row with "Week #" was found.' };
-  if (h.col.year >= 0 && h.col.produced >= 0) {
+  const field = mode === 'total' ? 'produced' : 'dumped';
+  const col = mode === 'total' ? h.col.total : h.col.dumped;
+
+  // Simple columns.
+  if (h.col.year >= 0) {
+    if (col < 0) return { rows: [], ignored: 0, error: mode === 'total' ? 'No "Total Stems" column was found.' : 'No "Dumped Stems" column was found.' };
     const rows: StemsRow[] = []; let ignored = 0;
     for (const r of t.slice(h.start)) {
-      const year = toInt(r[h.col.year]), week = toInt(r[h.col.week]);
-      if (!year || !week || week > 53 || !String(r[h.col.produced] ?? '').trim()) { ignored++; continue; }
-      rows.push({ year, week, produced: Math.round(toNum(r[h.col.produced])), dumped: h.col.dumped >= 0 ? Math.round(toNum(r[h.col.dumped])) : 0 });
+      const year = toInt(r[h.col.year]), week = toInt(r[h.col.week]), v = String(r[col] ?? '').trim();
+      if (!year || !week || week > 53 || !v) { ignored++; continue; }
+      rows.push({ year, week, [field]: Math.round(toNum(v)) });
     }
     return { rows, ignored };
   }
-  // Production In Stems layout.
+
+  // Production In Stems layout: block 1 = total stems, block 2 = dumped stems.
   const head = t[h.start - 1].map(norm);
   const blocks = head.map((c, i) => (WEEK.includes(c) ? i : -1)).filter(i => i >= 0);
   const yearCols = (b: number) => { const out: { col: number; year: number }[] = []; for (let c = b + 1; c < head.length && /^\d{4}$/.test(head[c]); c++) out.push({ col: c, year: +head[c] }); return out; };
-  const produced = yearCols(blocks[0]), dumped = blocks[1] !== undefined ? yearCols(blocks[1]) : [];
-  if (!produced.length) return { rows: [], ignored: 0, error: 'Use columns Year, Week #, Stems Produced, Stems Dumped, or the Production In Stems tab (WEEK # then one column per year).' };
-  const map = new Map<string, StemsRow & { hasProduced: boolean }>(); let ignored = 0;
+  // A file with a single block holds whichever numbers this upload is for.
+  const block = mode === 'total' ? blocks[0] : blocks.length > 1 ? blocks[1] : blocks[0];
+  const cols = block === undefined ? [] : yearCols(block);
+  if (!cols.length) return { rows: [], ignored: 0, error: 'Use columns Year, Week #, Total Stems (or Dumped Stems), or the Production In Stems tab (WEEK # then one column per year).' };
+  const rows: StemsRow[] = []; let ignored = 0;
   for (const r of t.slice(h.start)) {
-    const read = (block: number, cols: { col: number; year: number }[], field: 'produced' | 'dumped') => {
-      const week = toInt(r[block]);
-      if (!week || week > 53) return false;
-      for (const { col, year } of cols) {
-        const v = String(r[col] ?? '').trim();
-        if (!v) continue;
-        const k = `${year}-${week}`;
-        const row = map.get(k) || { year, week, produced: 0, dumped: 0, hasProduced: false };
-        row[field] = Math.round(toNum(v)); if (field === 'produced') row.hasProduced = true; map.set(k, row);
-      }
-      return true;
-    };
-    const ok = read(blocks[0], produced, 'produced');
-    if (blocks[1] !== undefined) read(blocks[1], dumped, 'dumped');
-    if (!ok) ignored++;
+    const week = toInt(r[block]);
+    if (!week || week > 53) { ignored++; continue; }
+    for (const { col: c, year } of cols) {
+      const v = String(r[c] ?? '').trim();
+      if (v) rows.push({ year, week, [field]: Math.round(toNum(v)) });
+    }
   }
-  // A week with dumped stems but no production figure is left out, so it cannot wipe out stems typed in earlier.
-  const rows = [...map.values()].filter(r => r.hasProduced).map(({ hasProduced: _h, ...r }) => r).sort((a, b) => a.year - b.year || a.week - b.week);
+  rows.sort((a, b) => a.year - b.year || a.week - b.week);
   return { rows, ignored };
 }
