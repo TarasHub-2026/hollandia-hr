@@ -4,7 +4,7 @@ export interface LabourLimits { otRatio: number; otAmberHours: number; workedRed
 export interface LabourWeek {
   year: number; week: number; dateRange: string | null;
   headcount: number; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number;
-  contractorHours: number; produced: number | null; dumped: number | null;
+  contractorHours: number; contractorWorkers?: number; produced: number | null; dumped: number | null;
   amber: number; red: number; deptsOverLimit: number;
   hasHours: boolean; hasContractors: boolean; hasStems: boolean; hasDumped: boolean;
 }

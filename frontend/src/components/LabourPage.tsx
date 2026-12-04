@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { labourApi, parseHours, parseContractors, parseStems } from '../api/labour';
 import type { LabourWeek, LabourWeekDetail, LabourLimits, HoursRow, ContractorRow, StemsRow, Parsed, RiskLevel } from '../api/labour';
+import LabourReport from './LabourReport';
 
 const n0 = (n: number) => n.toLocaleString('en-CA', { maximumFractionDigits: 0 });
 const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -373,6 +374,7 @@ export default function LabourPage() {
   const [detail, setDetail] = useState<LabourWeekDetail | null>(null);
   // Bumped after every reload of the weeks, so the open week is fetched again (an upload can change it).
   const [version, setVersion] = useState(0);
+  const [view, setView] = useState<'weekly' | 'report'>('weekly');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -418,11 +420,17 @@ export default function LabourPage() {
         <div className="card p-10 text-center text-sm text-gray-500">No weeks uploaded yet. {canEdit ? 'Upload the TA 100 hours, the contractor hours and the stems above to get started.' : 'An administrator with Labour access can upload the weekly data.'}</div>
       ) : (
         <>
-          <div className="card p-3 md:p-4 flex flex-wrap items-center gap-3">
-            <label className="text-sm font-semibold text-gray-700">Week</label>
-            <select className="form-select !w-auto max-w-full" value={sel} onChange={e => setSel(e.target.value)}>
-              {weeks.map(w => <option key={`${w.year}-${w.week}`} value={`${w.year}-${w.week}`}>{weekLabel(w)}{w.red || w.amber ? ` — ${w.red} red, ${w.amber} amber` : ''}</option>)}
-            </select>
+          <div className="flex rounded-xl overflow-hidden border border-gray-200 w-fit text-sm font-semibold print:hidden">
+            <button className={`px-4 py-2 ${view === 'weekly' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('weekly')}>Weekly audit</button>
+            <button className={`px-4 py-2 ${view === 'report' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('report')}>Year-over-year report</button>
+          </div>
+          <div className="card p-3 md:p-4 flex flex-wrap items-center gap-3 print:hidden">
+            {view === 'weekly' && <>
+              <label className="text-sm font-semibold text-gray-700">Week</label>
+              <select className="form-select !w-auto max-w-full" value={sel} onChange={e => setSel(e.target.value)}>
+                {weeks.map(w => <option key={`${w.year}-${w.week}`} value={`${w.year}-${w.week}`}>{weekLabel(w)}{w.red || w.amber ? ` — ${w.red} red, ${w.amber} amber` : ''}</option>)}
+              </select>
+            </>}
             <div className="ml-auto flex items-center gap-2 text-sm">
               <span className="text-gray-600">Dumped stems:</span>
               <div className="flex rounded-lg overflow-hidden border border-gray-200">
@@ -432,10 +440,12 @@ export default function LabourPage() {
             </div>
           </div>
 
+          {view === 'report' ? <LabourReport weeks={weeks} includeDumped={includeDumped} /> : <>
           {detail?.summary && <WeekView key={sel} detail={detail} limits={limits} includeDumped={includeDumped} canEdit={canEdit} onChanged={loadDetail} onDeleted={() => loadWeeks()} />}
 
           <WeeklyTable weeks={weeks} limits={limits} includeDumped={includeDumped} selected={sel} onPick={k => { setSel(k); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
           <p className="text-[11px] text-gray-400">Hours worked = regular + overtime hours (unpaid hours are not counted). Total stems include the dumped stems; with "Excluded" selected, the uploaded dumped stems are taken off the total. Stems per labour hour (with contractors) adds the contractor hours. Red: {limits.workedRedHours} or more hours worked in the week. Amber: {limits.otAmberHours} or more overtime hours. Departments are flagged above {pct(limits.otRatio)} overtime.</p>
+          </>}
         </>
       )}
     </div>

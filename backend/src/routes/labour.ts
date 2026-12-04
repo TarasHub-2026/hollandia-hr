@@ -154,7 +154,7 @@ router.put('/stems', (req: Request, res: Response) => {
 interface Summary {
   year: number; week: number; dateRange: string | null;
   headcount: number; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number;
-  contractorHours: number; produced: number | null; dumped: number | null;
+  contractorHours: number; contractorWorkers: number; produced: number | null; dumped: number | null;
   amber: number; red: number; deptsOverLimit: number;
   hasHours: boolean; hasContractors: boolean; hasStems: boolean; hasDumped: boolean;
 }
@@ -169,14 +169,18 @@ function summaries(where = '', params: unknown[] = []): Summary[] {
     { year: number; week: number; dr: string | null; hc: number; reg: number; ot: number; unp: number; red: number; amber: number }[];
   const depts = db.prepare(`SELECT year, week, department, SUM(regular) AS reg, SUM(overtime) AS ot FROM labour_hours ${where} GROUP BY year, week, department`).all(...params) as
     { year: number; week: number; department: string; reg: number; ot: number }[];
-  const contr = db.prepare(`SELECT year, week, SUM(total_hours) AS h FROM labour_contractors ${where} GROUP BY year, week`).all(...params) as { year: number; week: number; h: number }[];
+  // Contractor headcount for the week = the average number of contract workers on the days they worked (all agencies together).
+  const contr = db.prepare(`SELECT year, week, SUM(h) AS h, AVG(w) AS w FROM (
+      SELECT year, week, COALESCE(NULLIF(work_date, ''), CAST(id AS TEXT)) AS d, SUM(total_hours) AS h, SUM(workers) AS w
+      FROM labour_contractors ${where} GROUP BY year, week, d
+    ) GROUP BY year, week`).all(...params) as { year: number; week: number; h: number; w: number }[];
   const stems = db.prepare(`SELECT year, week, produced, dumped, produced_set AS ps, dumped_set AS ds FROM labour_stems ${where}`).all(...params) as { year: number; week: number; produced: number; dumped: number; ps: number; ds: number }[];
 
   const map = new Map<string, Summary>();
   const get = (k: WeekKey) => {
     let s = map.get(keyOf(k));
     if (!s) {
-      s = { year: k.year, week: k.week, dateRange: null, headcount: 0, regular: 0, overtime: 0, unpaid: 0, worked: 0, otRatio: 0, contractorHours: 0,
+      s = { year: k.year, week: k.week, dateRange: null, headcount: 0, regular: 0, overtime: 0, unpaid: 0, worked: 0, otRatio: 0, contractorHours: 0, contractorWorkers: 0,
         produced: null, dumped: null, amber: 0, red: 0, deptsOverLimit: 0, hasHours: false, hasContractors: false, hasStems: false, hasDumped: false };
       map.set(keyOf(k), s);
     }
@@ -187,7 +191,7 @@ function summaries(where = '', params: unknown[] = []): Summary[] {
     s.worked = r2(h.reg + h.ot); s.otRatio = s.worked ? s.overtime / s.worked : 0; s.red = h.red; s.amber = h.amber;
   }
   for (const d of depts) { const w = d.reg + d.ot; if (w > 0 && d.ot / w > LABOUR_OT_RATIO_LIMIT) get(d).deptsOverLimit++; }
-  for (const c of contr) { const s = get(c); s.hasContractors = true; s.contractorHours = r2(c.h); }
+  for (const c of contr) { const s = get(c); s.hasContractors = true; s.contractorHours = r2(c.h); s.contractorWorkers = Math.round((c.w || 0) * 10) / 10; }
   for (const t of stems) {
     const s = get(t);
     if (t.ps) { s.hasStems = true; s.produced = t.produced; }
