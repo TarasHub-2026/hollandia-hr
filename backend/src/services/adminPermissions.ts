@@ -6,7 +6,7 @@ import { verifyToken } from '../middleware/security';
  * Per-administrator access. Every administrator is "Full access" unless a restricted set of permissions is saved
  * for them. A restricted set gives each area of the app a level: none (hidden), view (read only) or edit.
  */
-export const AREAS = ['leave', 'employees', 'loans', 'vacationPay', 'messages', 'labour', 'audit', 'backups', 'adminAccess'] as const;
+export const AREAS = ['leave', 'employees', 'loans', 'vacationPay', 'messages', 'audit', 'backups', 'adminAccess'] as const;
 export type Area = typeof AREAS[number];
 export type Level = 'none' | 'view' | 'edit';
 export type Permissions = Record<Area, Level>;
@@ -17,14 +17,10 @@ export const AREA_LABELS: Record<Area, string> = {
   loans: 'Loan applications',
   vacationPay: 'Vacation pay requests',
   messages: 'Announcements and messages',
-  labour: 'Labour efficiency and overtime audit',
   audit: 'Audit log',
   backups: 'Data and backups',
   adminAccess: 'Admin access',
 };
-
-// Areas added after an administrator's access was saved start hidden for them, until the main administrator opens them up.
-const NEW_AREAS_HIDDEN: Area[] = ['labour'];
 
 const all = (level: Level): Permissions => Object.fromEntries(AREAS.map(a => [a, level])) as Permissions;
 export const FULL_ACCESS: Permissions = all('edit');
@@ -37,7 +33,7 @@ export function parsePermissions(raw: string | null | undefined): Permissions | 
   if (!raw) return null; // no restriction saved: full access
   try {
     const o = JSON.parse(raw) as Partial<Record<Area, Level>>;
-    return Object.fromEntries(AREAS.map(a => [a, LEVELS.includes(o[a] as Level) ? o[a] : NEW_AREAS_HIDDEN.includes(a) && !(a in o) ? 'none' : 'view'])) as Permissions;
+    return Object.fromEntries(AREAS.map(a => [a, LEVELS.includes(o[a] as Level) ? o[a] : 'view'])) as Permissions;
   } catch {
     return { ...VIEW_ONLY };
   }
@@ -71,7 +67,6 @@ export function areaOf(path: string): Area | null {
   if (p.startsWith('/loans')) return 'loans';
   if (p.startsWith('/vacation-pay')) return 'vacationPay';
   if (p.startsWith('/comms')) return 'messages';
-  if (p.startsWith('/labour')) return 'labour';
   if (p.startsWith('/audit')) return 'audit';
   if (p.startsWith('/export')) return 'backups';
   if (p.startsWith('/auth/admin-access')) return 'adminAccess';

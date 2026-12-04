@@ -4,14 +4,19 @@ import { db } from '../db/database';
 import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
 import { LABOUR_OT_RATIO_LIMIT, LABOUR_OT_AMBER_HOURS, LABOUR_WORKED_RED_HOURS } from '../data/policy';
+import { PRIMARY_ADMIN_ID } from './adminAccess';
 
 /**
  * Labour Time Efficiency: each week HR uploads the TA 100 hours and the contractor hours and enters the stems
  * produced and dumped. The app works out stems per labour hour and the overtime and fatigue audit.
  * Uploading a week again replaces that week, so a week can never be counted twice.
+ * Only the main administrator account (HR Administrator) can see or change it.
  */
 const router = Router();
-router.use(requireAuth, requireAdmin);
+router.use(requireAuth, requireAdmin, (req: Request, res: Response, next) => {
+  if (getAuth(req)?.id !== PRIMARY_ADMIN_ID) { res.status(403).json({ error: 'Labour Efficiency is only available to the main administrator account.' }); return; }
+  next();
+});
 
 const LIMITS = { otRatio: LABOUR_OT_RATIO_LIMIT, otAmberHours: LABOUR_OT_AMBER_HOURS, workedRedHours: LABOUR_WORKED_RED_HOURS };
 

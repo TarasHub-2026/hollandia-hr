@@ -28,7 +28,6 @@ export const TAB_AREA: Partial<Record<Tab, { area: AccessArea; level: 'view' | '
   loan:             { area: 'loans',       level: 'view' },
   'loan-form':      { area: 'loans',       level: 'edit' },
   'vacation-pay':   { area: 'vacationPay', level: 'view' },
-  labour:           { area: 'labour',      level: 'view' },
   employees:        { area: 'employees',   level: 'view' },
   departments:      { area: 'employees',   level: 'view' },
   'admin-access':   { area: 'adminAccess', level: 'view' },
@@ -44,7 +43,7 @@ export const useAdminCounts = () => useContext(CountsContext);
 
 type IconType = typeof Users;
 interface Part { tab: Tab; title: string; desc: string; Icon: IconType; tone: string; badge?: (c: AdminCounts) => number }
-interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string }
+interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string; mainOnly?: boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -87,10 +86,6 @@ export const AREAS: Area[] = [
     status: c => c.vacationPay ? `${plural(c.vacationPay, 'request')} waiting for an answer` : 'No requests waiting',
   },
   {
-    tab: 'labour', title: 'Labour Efficiency', desc: 'Stems per labour hour and the overtime and fatigue audit.', Icon: Timer, tone: 'bg-lime-100 text-lime-700',
-    status: () => 'Stems per hour, overtime and fatigue',
-  },
-  {
     tab: 'forms', title: 'Forms', desc: 'Every form in one place.', Icon: FileText, tone: 'bg-teal-100 text-teal-700',
     status: () => 'Leave and loan application forms',
     parts: [
@@ -101,6 +96,11 @@ export const AREAS: Area[] = [
   {
     tab: 'policy', title: 'Policy Rules', desc: 'Leave, vacation and loan rules.', Icon: BookOpen, tone: 'bg-slate-200 text-slate-700',
     status: () => 'Leave, vacation and loan rules',
+  },
+  {
+    tab: 'labour', title: 'Labour Efficiency', desc: 'Stems per labour hour and the overtime and fatigue audit.', Icon: Timer, tone: 'bg-lime-100 text-lime-700',
+    status: () => 'Stems per hour, overtime and fatigue',
+    mainOnly: true, // only the main administrator account (HR Administrator)
   },
   {
     tab: 'admin', title: 'Admin Access', desc: 'Administrator access, the HR eligibility check, the audit log and data backups.', Icon: ShieldCheck, tone: 'bg-red-100 text-red-700',
@@ -122,9 +122,10 @@ export const HUB_OF: Partial<Record<Tab, Tab>> = Object.fromEntries(
 
 type Can = (area: AccessArea, level: 'view' | 'edit') => boolean;
 /** Whether an administrator may open a screen; a card with parts is shown when at least one part is. */
-export function tabAllowed(tab: Tab, can: Can): boolean {
+export function tabAllowed(tab: Tab, can: Can, isMain = false): boolean {
   const area = AREAS.find(a => a.tab === tab);
-  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can));
+  if (area?.mainOnly && !isMain) return false;
+  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, isMain));
   const need = TAB_AREA[tab];
   return !need || can(need.area, need.level);
 }
@@ -138,7 +139,7 @@ export function AdminHome({ onGo }: { onGo: (t: Tab) => void }) {
   const { user, can } = useAuth();
   const counts = useAdminCounts();
   if (!user) return null;
-  const areas = AREAS.filter(a => tabAllowed(a.tab, can));
+  const areas = AREAS.filter(a => tabAllowed(a.tab, can, !!user.primary));
   return (
     <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6">
       <div className="card p-5 md:p-7 bg-gradient-to-r from-brand-800 to-brand-900 text-white shadow-lg">
@@ -171,13 +172,13 @@ export function AdminHome({ onGo }: { onGo: (t: Tab) => void }) {
 export function HubPage({ hub, active, onGo, header, children }: {
   hub: Tab; active: Tab | null; onGo: (t: Tab) => void; header?: React.ReactNode; children?: React.ReactNode;
 }) {
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const counts = useAdminCounts();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (active) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [active]);
   const area = AREAS.find(a => a.tab === hub);
   if (!area) return null;
-  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can));
+  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, !!user?.primary));
 
   return (
     <div>

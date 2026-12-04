@@ -349,8 +349,9 @@ function WeekView({ detail, limits, includeDumped, canEdit, onChanged, onDeleted
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function LabourPage() {
-  const { can } = useAuth();
-  const canEdit = can('labour', 'edit');
+  const { user } = useAuth();
+  // Only the main administrator account (HR Administrator) opens this page.
+  const canEdit = !!user?.primary;
   const [weeks, setWeeks] = useState<LabourWeek[]>([]);
   const [limits, setLimits] = useState<LabourLimits>({ otRatio: 0.05, otAmberHours: 8, workedRedHours: 60 });
   const [sel, setSel] = useState<string>('');
