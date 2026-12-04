@@ -11,7 +11,7 @@ import { reminderLines } from '../services/leaveStartReminders';
 const router = Router();
 
 const TITLE_MAX = 120, BODY_MAX = 2000, MAX_RECIPIENTS = 500;
-const DEPARTMENTS = ['GREENHOUSE', 'WAREHOUSE', 'OFFICE', 'PACKING_WATER_BUCKET', 'LOGISTICS', 'SHIPPING', 'MAINTENANCE'];
+const DEPARTMENTS = ['GREENHOUSE', 'WAREHOUSE', 'OFFICE', 'PACKING_WATER_BUCKET', 'LOGISTICS', 'SHIPPING', 'MAINTENANCE', 'INTEGRATED_PEST_MANAGEMENT'];
 type Row = Record<string, any>;
 
 /** Today's date in the company's time zone, so an end date lasts until the end of that day in BC. */

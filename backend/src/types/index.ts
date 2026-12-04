@@ -5,7 +5,8 @@ export type Department =
   | 'PACKING_WATER_BUCKET'
   | 'LOGISTICS'
   | 'SHIPPING'
-  | 'MAINTENANCE';
+  | 'MAINTENANCE'
+  | 'INTEGRATED_PEST_MANAGEMENT';
 
 export const DEPARTMENTS: Department[] = [
   'GREENHOUSE',
@@ -14,6 +15,7 @@ export const DEPARTMENTS: Department[] = [
   'PACKING_WATER_BUCKET',
   'SHIPPING',
   'MAINTENANCE',
+  'INTEGRATED_PEST_MANAGEMENT',
 ];
 
 export const DEPARTMENT_LABELS: Record<Department, string> = {
@@ -24,6 +26,7 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
   LOGISTICS: 'Logistics',
   SHIPPING: 'Shipping',
   MAINTENANCE: 'Maintenance',
+  INTEGRATED_PEST_MANAGEMENT: 'Integrated Pest Management',
 };
 
 export type RequestStatus = 'PENDING' | 'APPROVED' | 'DENIED' | 'CANCELLED';

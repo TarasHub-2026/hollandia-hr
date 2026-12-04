@@ -20,7 +20,7 @@ const SEASONAL = [
 ];
 const DEPT_CAPS = [
   { dept:'Greenhouse', cap:'Max 5' }, { dept:'Warehouse', cap:'Max 4' },
-  { dept:'Office', cap:'Max 2' }, { dept:'Water Bucket Station', cap:'Max 1' }, { dept:'Shipping', cap:'Max 1' }, { dept:'Maintenance', cap:'Max 2' },
+  { dept:'Office', cap:'Max 2' }, { dept:'Water Bucket Station', cap:'Max 1' }, { dept:'Shipping', cap:'Max 1' }, { dept:'Maintenance', cap:'Max 2' }, { dept:'Integrated Pest Management', cap:'Max 1' },
 ];
 
 function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {

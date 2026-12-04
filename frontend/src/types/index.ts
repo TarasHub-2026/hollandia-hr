@@ -1,5 +1,5 @@
-export type Department = 'GREENHOUSE' | 'WAREHOUSE' | 'OFFICE' | 'PACKING_WATER_BUCKET' | 'LOGISTICS' | 'SHIPPING' | 'MAINTENANCE';
-export const DEPARTMENTS: Department[] = ['GREENHOUSE','WAREHOUSE','OFFICE','PACKING_WATER_BUCKET','SHIPPING','MAINTENANCE'];
+export type Department = 'GREENHOUSE' | 'WAREHOUSE' | 'OFFICE' | 'PACKING_WATER_BUCKET' | 'LOGISTICS' | 'SHIPPING' | 'MAINTENANCE' | 'INTEGRATED_PEST_MANAGEMENT';
+export const DEPARTMENTS: Department[] = ['GREENHOUSE','WAREHOUSE','OFFICE','PACKING_WATER_BUCKET','SHIPPING','MAINTENANCE','INTEGRATED_PEST_MANAGEMENT'];
 export const DEPARTMENT_LABELS: Record<Department, string> = {
   GREENHOUSE: 'Greenhouse',
   WAREHOUSE: 'Warehouse',
@@ -8,6 +8,7 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
   LOGISTICS: 'Logistics',
   SHIPPING: 'Shipping',
   MAINTENANCE: 'Maintenance',
+  INTEGRATED_PEST_MANAGEMENT: 'Integrated Pest Management',
 };
 export type Role = 'EMPLOYEE' | 'ADMIN';
 export type RequestStatus = 'PENDING' | 'APPROVED' | 'DENIED' | 'CANCELLED';

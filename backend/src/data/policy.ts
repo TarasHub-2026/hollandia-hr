@@ -8,6 +8,7 @@ export const DEPT_CAPS: Record<Department, number> = {
   LOGISTICS: 1,
   SHIPPING: 1,
   MAINTENANCE: 2,
+  INTEGRATED_PEST_MANAGEMENT: 1,
 };
 
 export const MAX_LEAVE_DAYS = 75;

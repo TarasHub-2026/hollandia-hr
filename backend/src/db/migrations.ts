@@ -6,7 +6,7 @@ export function runMigrations(): void {
       id                TEXT PRIMARY KEY,
       name              TEXT NOT NULL,
       department        TEXT NOT NULL CHECK(department IN (
-                          'GREENHOUSE','WAREHOUSE','OFFICE','PACKING_WATER_BUCKET','LOGISTICS','SHIPPING','MAINTENANCE'
+                          'GREENHOUSE','WAREHOUSE','OFFICE','PACKING_WATER_BUCKET','LOGISTICS','SHIPPING','MAINTENANCE','INTEGRATED_PEST_MANAGEMENT'
                         )),
       hire_date         TEXT NOT NULL,
       loan_original     REAL NOT NULL DEFAULT 0,
@@ -77,6 +77,36 @@ export function runMigrations(): void {
     }
   } catch (e) {
     console.error('[DB] Department CHECK migration failed; nothing was changed:', e);
+  }
+
+  // Existing databases: allow the Integrated Pest Management department (same rebuild as above).
+  try {
+    const row = db.prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='employees'`).get() as { sql: string } | undefined;
+    if (row && !row.sql.includes('INTEGRATED_PEST_MANAGEMENT')) {
+      const newSql = row.sql
+        .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?employees["`]?/i, 'CREATE TABLE employees_new')
+        .replace(`'MAINTENANCE'`, `'MAINTENANCE','INTEGRATED_PEST_MANAGEMENT'`);
+      if (!newSql.includes('INTEGRATED_PEST_MANAGEMENT')) throw new Error('could not locate department CHECK list');
+      const idx = db.prepare(`SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='employees' AND sql IS NOT NULL`).all() as { sql: string }[];
+      db.pragma('foreign_keys = OFF');
+      try {
+        db.transaction(() => {
+          db.exec(`DROP TABLE IF EXISTS employees_new`);
+          db.exec(newSql);
+          db.exec(`INSERT INTO employees_new SELECT * FROM employees`);
+          db.exec(`DROP TABLE employees`);
+          db.exec(`ALTER TABLE employees_new RENAME TO employees`);
+          idx.forEach(i => db.exec(i.sql));
+          const bad = db.pragma('foreign_key_check') as unknown[];
+          if (bad.length) throw new Error(`foreign key check failed (${bad.length})`);
+        })();
+        console.log('[DB] Widened employees.department CHECK (added INTEGRATED_PEST_MANAGEMENT).');
+      } finally {
+        db.pragma('foreign_keys = ON');
+      }
+    }
+  } catch (e) {
+    console.error('[DB] Integrated Pest Management department migration failed; nothing was changed:', e);
   }
 
   // Idempotent: add cognito_entry_number and is_flagged columns if they don't exist yet
