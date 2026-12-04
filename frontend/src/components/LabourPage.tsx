@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { labourApi, parseHours, parseContractors, parseStems } from '../api/labour';
 import type { LabourWeek, LabourWeekDetail, LabourLimits, HoursRow, ContractorRow, StemsRow, Parsed, RiskLevel } from '../api/labour';
 import LabourReport from './LabourReport';
+import LabourRosterCheck from './LabourRosterCheck';
 
 const n0 = (n: number) => n.toLocaleString('en-CA', { maximumFractionDigits: 0 });
 const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -374,7 +375,7 @@ export default function LabourPage() {
   const [detail, setDetail] = useState<LabourWeekDetail | null>(null);
   // Bumped after every reload of the weeks, so the open week is fetched again (an upload can change it).
   const [version, setVersion] = useState(0);
-  const [view, setView] = useState<'weekly' | 'report'>('weekly');
+  const [view, setView] = useState<'weekly' | 'report' | 'roster'>('weekly');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -423,7 +424,9 @@ export default function LabourPage() {
           <div className="flex rounded-xl overflow-hidden border border-gray-200 w-fit text-sm font-semibold print:hidden">
             <button className={`px-4 py-2 ${view === 'weekly' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('weekly')}>Weekly audit</button>
             <button className={`px-4 py-2 ${view === 'report' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('report')}>Year-over-year report</button>
+            <button className={`px-4 py-2 ${view === 'roster' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('roster')}>Roster check</button>
           </div>
+          {view === 'roster' ? <LabourRosterCheck weeks={weeks} canEdit={canEdit} onChanged={() => loadWeeks()} /> : <>
           <div className="card p-3 md:p-4 flex flex-wrap items-center gap-3 print:hidden">
             {view === 'weekly' && <>
               <label className="text-sm font-semibold text-gray-700">Week</label>
@@ -444,7 +447,8 @@ export default function LabourPage() {
           {detail?.summary && <WeekView key={sel} detail={detail} limits={limits} includeDumped={includeDumped} canEdit={canEdit} onChanged={loadDetail} onDeleted={() => loadWeeks()} />}
 
           <WeeklyTable weeks={weeks} limits={limits} includeDumped={includeDumped} selected={sel} onPick={k => { setSel(k); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-          <p className="text-[11px] text-gray-400">Hours worked = regular + overtime hours (unpaid hours are not counted). Total stems include the dumped stems; with "Excluded" selected, the uploaded dumped stems are taken off the total. Stems per labour hour (with contractors) adds the contractor hours. Red: {limits.workedRedHours} or more hours worked in the week. Amber: {limits.otAmberHours} or more overtime hours. Departments are flagged above {pct(limits.otRatio)} overtime.</p>
+          <p className="text-[11px] text-gray-400">Hours worked = regular + overtime hours (unpaid hours are not counted). Total stems include the dumped stems; with "Excluded" selected, the uploaded dumped stems are taken off the total. Stems per labour hour (with contractors) adds the contractor hours. Red: {limits.workedRedHours} or more hours worked in the week. Amber: {limits.otAmberHours} or more overtime hours. Departments are flagged above {pct(limits.otRatio)} overtime. Names and departments come from the Employee Roster.</p>
+          </>}
           </>}
         </>
       )}

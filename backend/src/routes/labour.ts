@@ -5,6 +5,8 @@ import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
 import { LABOUR_OT_RATIO_LIMIT, LABOUR_OT_AMBER_HOURS, LABOUR_WORKED_RED_HOURS } from '../data/policy';
 import { PRIMARY_ADMIN_ID } from './adminAccess';
+import { DEPARTMENT_LABELS } from '../types/index';
+import type { Department } from '../types/index';
 
 /**
  * Labour Time Efficiency: each week HR uploads the TA 100 hours and the contractor hours and enters the stems
@@ -151,6 +153,26 @@ router.put('/stems', (req: Request, res: Response) => {
 
 // ── Reports ────────────────────────────────────────────────────────────────
 
+/**
+ * The Employee Roster is the valid source of who an employee is and which department they belong to.
+ * TA 100 codes are matched to the roster by employee number (leading zeros ignored), or by a match HR made by hand.
+ */
+interface RosterEntry { id: string; name: string; number: string; department: string; active: boolean; hireDate: string | null }
+function rosterIndex(): { byCode: Map<string, RosterEntry>; all: RosterEntry[]; manual: Map<string, string> } {
+  const rows = db.prepare(`SELECT id, name, employee_number AS num, department, active, hire_date AS hire FROM employees WHERE role != 'ADMIN'`).all() as
+    { id: string; name: string; num: string | null; department: string; active: number | null; hire: string | null }[];
+  const all: RosterEntry[] = rows.map(r => ({ id: r.id, name: r.name, number: r.num ? String(r.num) : '', department: DEPARTMENT_LABELS[r.department as Department] || r.department || 'Unassigned', active: r.active !== 0, hireDate: r.hire }));
+  const byId = new Map(all.map(e => [e.id, e]));
+  const byCode = new Map<string, RosterEntry>();
+  for (const e of all) if (e.number) byCode.set(normCode(e.number), e);
+  const manual = new Map<string, string>();
+  for (const m of db.prepare(`SELECT code, employee_id AS id FROM labour_code_map`).all() as { code: string; id: string }[]) {
+    const e = byId.get(m.id); if (e) { byCode.set(m.code, e); manual.set(m.code, m.id); }
+  }
+  return { byCode, all, manual };
+}
+const sameDept = (a: string, b: string) => a.toLowerCase().replace(/[^a-z]/g, '') === b.toLowerCase().replace(/[^a-z]/g, '');
+
 interface Summary {
   year: number; week: number; dateRange: string | null;
   headcount: number; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number;
@@ -167,8 +189,16 @@ function summaries(where = '', params: unknown[] = []): Summary[] {
       SUM(CASE WHEN regular + overtime < ? AND overtime >= ? THEN 1 ELSE 0 END) AS amber
     FROM labour_hours ${where} GROUP BY year, week`).all(LABOUR_WORKED_RED_HOURS, LABOUR_WORKED_RED_HOURS, LABOUR_OT_AMBER_HOURS, ...params) as
     { year: number; week: number; dr: string | null; hc: number; reg: number; ot: number; unp: number; red: number; amber: number }[];
-  const depts = db.prepare(`SELECT year, week, department, SUM(regular) AS reg, SUM(overtime) AS ot FROM labour_hours ${where} GROUP BY year, week, department`).all(...params) as
-    { year: number; week: number; department: string; reg: number; ot: number }[];
+  // Departments come from the roster; codes not on the roster keep the TA 100 department.
+  const roster = rosterIndex().byCode;
+  const deptAgg = new Map<string, { year: number; week: number; reg: number; ot: number }>();
+  for (const r of db.prepare(`SELECT year, week, employee_code AS code, department, regular AS reg, overtime AS ot FROM labour_hours ${where}`).all(...params) as
+    { year: number; week: number; code: string; department: string; reg: number; ot: number }[]) {
+    const dept = roster.get(r.code)?.department || r.department || 'Unassigned';
+    const k = `${r.year}-${r.week}-${dept}`;
+    const a = deptAgg.get(k) || { year: r.year, week: r.week, reg: 0, ot: 0 }; a.reg += r.reg; a.ot += r.ot; deptAgg.set(k, a);
+  }
+  const depts = [...deptAgg.values()];
   // Contractor headcount for the week = the average number of contract workers on the days they worked (all agencies together).
   const contr = db.prepare(`SELECT year, week, SUM(h) AS h, AVG(w) AS w FROM (
       SELECT year, week, COALESCE(NULLIF(work_date, ''), CAST(id AS TEXT)) AS d, SUM(total_hours) AS h, SUM(workers) AS w
@@ -214,9 +244,15 @@ router.get('/week/:year/:week', (req: Request, res: Response) => {
   const previous = summaries('WHERE year = ? AND week = ?', prevKey)[0] || null;
   const lastYear = summaries('WHERE year = ? AND week = ?', [year - 1, week])[0] || null;
 
+  const roster = rosterIndex().byCode;
   const employees = (db.prepare(`SELECT employee_code AS code, employee_name AS name, department, regular, overtime, unpaid FROM labour_hours WHERE year = ? AND week = ?`).all(year, week) as
     { code: string; name: string; department: string; regular: number; overtime: number; unpaid: number }[])
-    .map(e => { const worked = r2(e.regular + e.overtime); return { ...e, worked, otRatio: worked ? e.overtime / worked : 0, level: level(worked, e.overtime) }; })
+    .map(e => {
+      const worked = r2(e.regular + e.overtime), m = roster.get(e.code);
+      // Name and department from the roster; the TA 100 values are kept for the roster check.
+      return { ...e, name: m?.name || e.name, department: m?.department || e.department, taName: e.name, taDepartment: e.department, onRoster: !!m,
+        worked, otRatio: worked ? e.overtime / worked : 0, level: level(worked, e.overtime) };
+    })
     .sort((a, b) => ({ red: 0, amber: 1, ok: 2 }[a.level] - { red: 0, amber: 1, ok: 2 }[b.level]) || b.overtime - a.overtime || b.worked - a.worked);
 
   const deptMap = new Map<string, { department: string; headcount: number; regular: number; overtime: number; worked: number; otRatio: number; overLimit: boolean }>();
@@ -248,6 +284,101 @@ router.delete('/week/:year/:week', (req: Request, res: Response) => {
     if (part === 'all') db.prepare(`DELETE FROM labour_notes WHERE year = ? AND week = ?`).run(year, week);
   })();
   logAudit(req, 'LABOUR_WEEK_DELETE', { targetType: 'labour', targetName: `${year} week ${week}`, details: part === 'all' ? 'All data for the week removed' : `${part} removed` });
+  res.json({ ok: true });
+});
+
+// ── Roster check: TA 100 employees cross-checked with the Employee Roster ──
+
+/** "11/23/2026 - 11/29/2026" → ISO start and end dates. */
+function weekDates(dr: string | null): { start: string; end: string } | null {
+  const m = (dr || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*-\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!m) return null;
+  const iso = (mo: string, d: string, y: string) => `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  return { start: iso(m[1], m[2], m[3]), end: iso(m[4], m[5], m[6]) };
+}
+
+// GET /api/labour/roster-check?year=2026&week=48   (week defaults to the latest week with TA 100 hours)
+router.get('/roster-check', (req: Request, res: Response) => {
+  const { byCode, all, manual } = rosterIndex();
+  let year = int(req.query.year, 2000, 2100), week = int(req.query.week, 1, 53);
+  if (!year || !week) {
+    const last = db.prepare(`SELECT year, week FROM labour_hours ORDER BY year DESC, week DESC LIMIT 1`).get() as { year: number; week: number } | undefined;
+    year = last?.year ?? null; week = last?.week ?? null;
+  }
+
+  // Every TA 100 code across all uploaded weeks, with its most recent name and department.
+  const rows = db.prepare(`SELECT year, week, employee_code AS code, employee_name AS name, department, regular + overtime AS worked FROM labour_hours ORDER BY year, week`).all() as
+    { year: number; week: number; code: string; name: string; department: string; worked: number }[];
+  const codes = new Map<string, { code: string; name: string; department: string; departments: Set<string>; weeks: number; hours: number; lastYear: number; lastWeek: number }>();
+  for (const r of rows) {
+    const c = codes.get(r.code) || { code: r.code, name: r.name, department: r.department, departments: new Set<string>(), weeks: 0, hours: 0, lastYear: r.year, lastWeek: r.week };
+    c.name = r.name || c.name; c.department = r.department || c.department; if (r.department) c.departments.add(r.department);
+    c.weeks++; c.hours += r.worked; c.lastYear = r.year; c.lastWeek = r.week; codes.set(r.code, c);
+  }
+  const unmatched: unknown[] = [], deptConflicts: unknown[] = [], matched: { code: string; employeeId: string }[] = [];
+  for (const c of codes.values()) {
+    const e = byCode.get(c.code);
+    if (!e) { unmatched.push({ code: c.code, taName: c.name, taDepartment: c.department, weeks: c.weeks, hours: r2(c.hours), last: { year: c.lastYear, week: c.lastWeek } }); continue; }
+    matched.push({ code: c.code, employeeId: e.id });
+    if (c.department && !sameDept(c.department, e.department)) {
+      deptConflicts.push({ code: c.code, employeeId: e.id, name: e.name, taName: c.name, rosterDepartment: e.department, taDepartment: c.department,
+        taDepartments: [...c.departments], manual: manual.has(c.code), last: { year: c.lastYear, week: c.lastWeek } });
+    }
+  }
+
+  // The chosen week: roster employees with no TA 100 hours, and inactive roster employees who were paid.
+  let weekInfo: unknown = null;
+  if (year && week) {
+    const wk = rows.filter(r => r.year === year && r.week === week);
+    const dates = weekDates((db.prepare(`SELECT MAX(date_range) AS dr FROM labour_hours WHERE year = ? AND week = ?`).get(year, week) as { dr: string | null }).dr);
+    const workedBy = new Map<string, number>();
+    for (const r of wk) { const e = byCode.get(r.code); if (e) workedBy.set(e.id, (workedBy.get(e.id) || 0) + r.worked); }
+    const onLeave = new Map<string, { start: string; end: string; category: string | null }>();
+    if (dates) {
+      for (const l of db.prepare(`SELECT employee_id AS id, substr(start_date, 1, 10) AS s, substr(COALESCE(adjusted_end_date, end_date), 1, 10) AS e, purpose FROM leave_requests
+          WHERE status = 'APPROVED' AND substr(start_date, 1, 10) <= ? AND substr(COALESCE(adjusted_end_date, end_date), 1, 10) >= ?`).all(dates.end, dates.start) as { id: string; s: string; e: string; purpose: string | null }[]) {
+        onLeave.set(l.id, { start: l.s, end: l.e, category: (l.purpose || '').match(/^\[([^\]]+)\]/)?.[1] || null });
+      }
+    }
+    const missing = all.filter(e => e.active && !(workedBy.get(e.id)! > 0)).map(e => {
+      const leave = onLeave.get(e.id);
+      const hiredLater = !!(dates && e.hireDate && e.hireDate.slice(0, 10) > dates.end);
+      const reason = leave ? 'ON_LEAVE' : hiredLater ? 'HIRED_LATER' : workedBy.has(e.id) ? 'ZERO_HOURS' : 'NO_HOURS';
+      return { employeeId: e.id, name: e.name, number: e.number, department: e.department, reason, leave: leave || null };
+    }).sort((a, b) => (a.reason === 'NO_HOURS' ? 0 : a.reason === 'ZERO_HOURS' ? 1 : 2) - (b.reason === 'NO_HOURS' ? 0 : b.reason === 'ZERO_HOURS' ? 1 : 2) || a.department.localeCompare(b.department) || a.name.localeCompare(b.name));
+    const inactivePaid = all.filter(e => !e.active && (workedBy.get(e.id) || 0) > 0).map(e => ({ employeeId: e.id, name: e.name, number: e.number, department: e.department, hours: r2(workedBy.get(e.id) || 0) }));
+    const unmatchedThisWeek = wk.filter(r => !byCode.has(r.code)).length;
+    weekInfo = { year, week, dates, taEmployees: wk.length, onRoster: wk.length - unmatchedThisWeek, unmatched: unmatchedThisWeek, missing, inactivePaid };
+  }
+
+  res.json({
+    rosterSize: all.filter(e => e.active).length,
+    codes: codes.size, matched: matched.length,
+    unmatched, deptConflicts,
+    manual: [...manual.entries()].map(([code, id]) => ({ code, employeeId: id, name: all.find(e => e.id === id)?.name || '', taName: codes.get(code)?.name || '' })),
+    week: weekInfo,
+    roster: all.map(e => ({ id: e.id, name: e.name, number: e.number, department: e.department, active: e.active })).sort((a, b) => a.name.localeCompare(b.name)),
+  });
+});
+
+// POST /api/labour/code-map  { code, employeeId }  — match a TA 100 code to a roster employee
+router.post('/code-map', (req: Request, res: Response) => {
+  const code = normCode(req.body?.code), employeeId = String(req.body?.employeeId || '');
+  const emp = db.prepare(`SELECT id, name, employee_number AS num FROM employees WHERE id = ? AND role != 'ADMIN'`).get(employeeId) as { id: string; name: string; num: string | null } | undefined;
+  if (!code || !emp) { res.status(400).json({ error: 'Choose a TA 100 code and an employee on the roster.' }); return; }
+  db.prepare(`INSERT INTO labour_code_map (code, employee_id, created_at, created_by_name) VALUES (?,?,?,?)
+    ON CONFLICT(code) DO UPDATE SET employee_id = excluded.employee_id, created_at = excluded.created_at, created_by_name = excluded.created_by_name`)
+    .run(code, emp.id, new Date().toISOString(), who(req));
+  logAudit(req, 'LABOUR_CODE_MATCH', { targetType: 'employee', targetId: emp.id, targetName: emp.name, details: `TA 100 code ${code} matched to ${emp.name}${emp.num ? ` (#${emp.num})` : ''}` });
+  res.json({ ok: true });
+});
+
+router.delete('/code-map/:code', (req: Request, res: Response) => {
+  const code = normCode(req.params.code);
+  const m = db.prepare(`SELECT employee_id AS id FROM labour_code_map WHERE code = ?`).get(code) as { id: string } | undefined;
+  if (!m) { res.status(404).json({ error: 'Match not found.' }); return; }
+  db.prepare(`DELETE FROM labour_code_map WHERE code = ?`).run(code);
+  logAudit(req, 'LABOUR_CODE_UNMATCH', { targetType: 'employee', targetId: m.id, details: `TA 100 code ${code} no longer matched` });
   res.json({ ok: true });
 });
 

@@ -35,6 +35,8 @@ const ACTIONS: Record<string, { label: string; tone: string }> = {
   LABOUR_WEEK_DELETE: { label: 'Labour week removed', tone: 'bg-gray-200 text-gray-700' },
   LABOUR_NOTE: { label: 'Overtime note added', tone: 'bg-lime-100 text-lime-800' },
   LABOUR_NOTE_DELETE: { label: 'Overtime note removed', tone: 'bg-gray-200 text-gray-700' },
+  LABOUR_CODE_MATCH: { label: 'TA 100 code matched to roster', tone: 'bg-lime-100 text-lime-800' },
+  LABOUR_CODE_UNMATCH: { label: 'TA 100 code match removed', tone: 'bg-gray-200 text-gray-700' },
   VACATION_PAY_REQUEST: { label: 'Vacation pay requested', tone: 'bg-blue-100 text-blue-800' },
   VACATION_PAY_RESPONSE: { label: 'Vacation pay answered', tone: 'bg-green-100 text-green-800' },
   VACATION_PAY_REVIEW_COMMENT: { label: 'Vacation pay comment', tone: 'bg-gray-200 text-gray-700' },

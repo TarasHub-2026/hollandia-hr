@@ -471,6 +471,13 @@ export function runMigrations(): void {
     created_by_name TEXT
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_labour_notes ON labour_notes(year, week)`);
+  // TA 100 employee codes HR matched by hand to an employee on the roster (when the code is not the roster's employee number).
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_code_map (
+    code            TEXT PRIMARY KEY,
+    employee_id     TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    created_at      TEXT NOT NULL,
+    created_by_name TEXT
+  )`);
 
   // Birthday and work anniversary greetings already sent (one per person, kind and year).
   db.exec(`CREATE TABLE IF NOT EXISTS greetings_sent (

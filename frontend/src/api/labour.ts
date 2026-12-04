@@ -9,7 +9,20 @@ export interface LabourWeek {
   hasHours: boolean; hasContractors: boolean; hasStems: boolean; hasDumped: boolean;
 }
 export type RiskLevel = 'red' | 'amber' | 'ok';
-export interface LabourEmployee { code: string; name: string; department: string; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number; level: RiskLevel }
+export interface LabourEmployee { code: string; name: string; department: string; taName?: string; taDepartment?: string; onRoster?: boolean; regular: number; overtime: number; unpaid: number; worked: number; otRatio: number; level: RiskLevel }
+
+export interface RosterCheck {
+  rosterSize: number; codes: number; matched: number;
+  unmatched: { code: string; taName: string; taDepartment: string; weeks: number; hours: number; last: { year: number; week: number } }[];
+  deptConflicts: { code: string; employeeId: string; name: string; taName: string; rosterDepartment: string; taDepartment: string; taDepartments: string[]; manual: boolean; last: { year: number; week: number } }[];
+  manual: { code: string; employeeId: string; name: string; taName: string }[];
+  week: null | {
+    year: number; week: number; dates: { start: string; end: string } | null; taEmployees: number; onRoster: number; unmatched: number;
+    missing: { employeeId: string; name: string; number: string; department: string; reason: 'NO_HOURS' | 'ZERO_HOURS' | 'ON_LEAVE' | 'HIRED_LATER'; leave: { start: string; end: string; category: string | null } | null }[];
+    inactivePaid: { employeeId: string; name: string; number: string; department: string; hours: number }[];
+  };
+  roster: { id: string; name: string; number: string; department: string; active: boolean }[];
+}
 export interface LabourDepartment { department: string; headcount: number; regular: number; overtime: number; worked: number; otRatio: number; overLimit: boolean }
 export interface LabourContractor { agency: string; department: string; hours: number; days: number; maxWorkers: number }
 export interface LabourNote { id: string; code: string; note: string; createdAt: string; createdBy: string }
@@ -32,6 +45,9 @@ export const labourApi = {
   deleteWeek: (year: number, week: number, part: 'hours' | 'contractors' | 'stems' | 'dumped' | 'all') => api.delete(`/api/labour/week/${year}/${week}`, { params: { part } }).then(r => r.data),
   addNote: (year: number, week: number, code: string, note: string) => api.post<LabourNote>('/api/labour/notes', { year, week, code, note }).then(r => r.data),
   deleteNote: (id: string) => api.delete(`/api/labour/notes/${id}`).then(r => r.data),
+  rosterCheck: (year?: number, week?: number) => api.get<RosterCheck>('/api/labour/roster-check', { params: { year, week } }).then(r => r.data),
+  matchCode: (code: string, employeeId: string) => api.post('/api/labour/code-map', { code, employeeId }).then(r => r.data),
+  unmatchCode: (code: string) => api.delete(`/api/labour/code-map/${encodeURIComponent(code)}`).then(r => r.data),
 };
 
 // â”€â”€ Reading the files HR already has (CSV download or cells pasted from Google Sheets) â”€â”€
