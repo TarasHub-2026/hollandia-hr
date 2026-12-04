@@ -425,6 +425,49 @@ export function runMigrations(): void {
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_paid_sick_adj ON paid_sick_adjustments(employee_id, year)`);
 
+  // Labour Time Efficiency: weekly TA 100 hours, contractor hours and stems, keyed by year and week number.
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_hours (
+    year          INTEGER NOT NULL,
+    week          INTEGER NOT NULL,
+    employee_code TEXT NOT NULL,
+    employee_name TEXT,
+    department    TEXT,
+    regular       REAL NOT NULL DEFAULT 0,
+    overtime      REAL NOT NULL DEFAULT 0,
+    unpaid        REAL NOT NULL DEFAULT 0,
+    date_range    TEXT,
+    PRIMARY KEY (year, week, employee_code)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_contractors (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    year        INTEGER NOT NULL,
+    week        INTEGER NOT NULL,
+    work_date   TEXT,
+    agency      TEXT,
+    department  TEXT,
+    workers     REAL NOT NULL DEFAULT 0,
+    total_hours REAL NOT NULL DEFAULT 0
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_labour_contractors ON labour_contractors(year, week)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_stems (
+    year       INTEGER NOT NULL,
+    week       INTEGER NOT NULL,
+    produced   INTEGER NOT NULL DEFAULT 0,
+    dumped     INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT,
+    PRIMARY KEY (year, week)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_notes (
+    id              TEXT PRIMARY KEY,
+    year            INTEGER NOT NULL,
+    week            INTEGER NOT NULL,
+    employee_code   TEXT NOT NULL,
+    note            TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    created_by_name TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_labour_notes ON labour_notes(year, week)`);
+
   // Birthday and work anniversary greetings already sent (one per person, kind and year).
   db.exec(`CREATE TABLE IF NOT EXISTS greetings_sent (
     employee_id TEXT NOT NULL,

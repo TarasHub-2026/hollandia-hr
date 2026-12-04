@@ -12,7 +12,7 @@ export { TAB_AREA } from './AdminHub';
 
 export type Tab = 'dashboard' | 'employee-portal' | 'new-request' | 'leave-form' | 'employees' | 'requests' | 'policy' | 'profile' | 'leave-summary' | 'audit-log' | 'backups' | 'admin-access' | 'loan' | 'vacation-pay' | 'messages' | 'forms' | 'my-leave' | 'my-messages' | 'my-forms' | 'my-policy'
   // HR Administrator: dashboard cards and their parts
-  | 'company' | 'departments' | 'leaves' | 'paid-sick' | 'block-capacity' | 'away-today' | 'season-blocks' | 'no-leave' | 'loan-form' | 'admin';
+  | 'company' | 'departments' | 'leaves' | 'paid-sick' | 'block-capacity' | 'away-today' | 'season-blocks' | 'no-leave' | 'loan-form' | 'admin' | 'labour';
 
 interface LayoutProps { 
   activeTab: Tab; 

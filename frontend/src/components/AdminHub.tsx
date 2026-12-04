@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef } from 'react';
 import {
   Building2, Users, Network, MessageSquare, CalendarDays, ClipboardList, BarChart3, HeartPulse, Gauge, Plane,
   CalendarRange, UserX, HandCoins, Banknote, FileText, CalendarCheck, BookOpen, ShieldCheck, ScrollText,
-  DatabaseBackup, ArrowLeft, UserCog,
+  DatabaseBackup, ArrowLeft, UserCog, Timer,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { AccessArea } from '../types';
@@ -28,6 +28,7 @@ export const TAB_AREA: Partial<Record<Tab, { area: AccessArea; level: 'view' | '
   loan:             { area: 'loans',       level: 'view' },
   'loan-form':      { area: 'loans',       level: 'edit' },
   'vacation-pay':   { area: 'vacationPay', level: 'view' },
+  labour:           { area: 'labour',      level: 'view' },
   employees:        { area: 'employees',   level: 'view' },
   departments:      { area: 'employees',   level: 'view' },
   'admin-access':   { area: 'adminAccess', level: 'view' },
@@ -84,6 +85,10 @@ export const AREAS: Area[] = [
     tab: 'vacation-pay', title: 'Vacation Pay', desc: 'Vacation pay requests.', Icon: Banknote, tone: 'bg-indigo-100 text-indigo-700',
     badge: c => c.vacationPay,
     status: c => c.vacationPay ? `${plural(c.vacationPay, 'request')} waiting for an answer` : 'No requests waiting',
+  },
+  {
+    tab: 'labour', title: 'Labour Efficiency', desc: 'Stems per labour hour and the overtime and fatigue audit.', Icon: Timer, tone: 'bg-lime-100 text-lime-700',
+    status: () => 'Stems per hour, overtime and fatigue',
   },
   {
     tab: 'forms', title: 'Forms', desc: 'Every form in one place.', Icon: FileText, tone: 'bg-teal-100 text-teal-700',

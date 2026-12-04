@@ -11,6 +11,7 @@ import pushRouter          from './routes/push';
 import paidSickRouter      from './routes/paidSick';
 import loansRouter         from './routes/loans';
 import vacationPayRouter   from './routes/vacationPay';
+import labourRouter        from './routes/labour';
 import commsRouter         from './routes/comms';
 import { secureStoredPins } from './middleware/security';
 import { enforceAdminPermissions } from './services/adminPermissions';
@@ -47,6 +48,7 @@ app.use((_req, res, next) => {
 });
 // Loan applications carry a proof photo/PDF as base64, so they get a larger body limit (parsed before the global one).
 app.use('/api/loans', express.json({ limit: '8mb' }));
+app.use('/api/labour', express.json({ limit: '8mb' })); // a full year of TA 100 rows in one upload
 app.use(express.json({ limit: '1mb' }));
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -71,6 +73,7 @@ app.use('/api/paid-sick',          paidSickRouter);
 app.use('/api/loans',              loansRouter);
 app.use('/api/vacation-pay',       vacationPayRouter);
 app.use('/api/comms',              commsRouter);
+app.use('/api/labour',             labourRouter);
 
 // ── 404 handler ───────────────────────────────────────────────────────────────
 app.use((_req, res) => {
