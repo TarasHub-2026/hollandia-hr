@@ -42,7 +42,7 @@ export default function LabourReport({ weeks, includeDumped }: { weeks: LabourWe
   const hcOf = (w: LabourWeek, m: Mode) => w.headcount + (m === 'combined' ? (w.contractorWorkers || 0) : 0);
   const rateOf = (w: LabourWeek | null | undefined, m: Mode) => { if (!w || !w.hasHours) return null; const s = stemsOf(w), h = hrsOf(w, m); return s != null && h > 0 ? s / h : null; };
 
-  const rows: Row[] = useMemo(() => weeks.filter(w => w.year === year && w.hasHours).sort((a, b) => a.week - b.week).map(cur => {
+  const allRows: Row[] = useMemo(() => weeks.filter(w => w.year === year && w.hasHours).sort((a, b) => a.week - b.week).map(cur => {
     const prev = weeks.find(w => w.year === year - 1 && w.week === cur.week && w.hasHours) || null;
     return {
       week: cur.week, cur, prev,
@@ -53,6 +53,10 @@ export default function LabourReport({ weeks, includeDumped }: { weeks: LabourWe
       regRate: rateOf(cur, 'regular'), blendedRate: rateOf(cur, 'combined'),
     };
   }), [weeks, year, mode, includeDumped]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A year-over-year report only compares weeks that have hours in both years (for example, 2026 weeks 1 and 2 have no 2025 hours).
+  const [showUnmatched, setShowUnmatched] = useState(false);
+  const unmatched = allRows.filter(r => !r.prev).length;
+  const rows = showUnmatched ? allRows : allRows.filter(r => r.prev);
 
   const shown = rows.filter(r => !q.trim() || `week ${r.week}`.includes(q.trim().toLowerCase()) || String(r.week) === q.trim());
   useEffect(() => { if (rows.length && (sel == null || !rows.some(r => r.week === sel))) setSel(rows[rows.length - 1].week); }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -74,6 +78,12 @@ export default function LabourReport({ weeks, includeDumped }: { weeks: LabourWe
       <div className="flex flex-wrap items-center gap-3 print:hidden">
         <label className="text-sm font-semibold text-gray-700">Year</label>
         <select className="form-select !w-auto" value={year} onChange={e => setYear(+e.target.value)}>{years.map(y => <option key={y} value={y}>{y} vs {y - 1}</option>)}</select>
+        {unmatched > 0 && (
+          <label className="text-xs text-gray-600 flex items-center gap-1.5">
+            <input type="checkbox" checked={showUnmatched} onChange={e => setShowUnmatched(e.target.checked)} />
+            Show {unmatched} week{unmatched === 1 ? '' : 's'} with no {year - 1} hours to compare
+          </label>
+        )}
         <button className="btn-secondary ml-auto" onClick={() => window.print()}><Printer size={14} /> Print report</button>
       </div>
 
