@@ -1,5 +1,7 @@
-import React from 'react';
-import { Shield, Calendar, Users, Clock, AlertTriangle } from 'lucide-react';
+import React, { useState } from 'react';
+import { Shield, Calendar, Users, Clock, AlertTriangle, Plane, Timer } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import LabourBenchmarks from './LabourBenchmarks';
 
 const BLOCKS = [
   { name:'Block 1',  dates:'Nov 15 – Jan 25', type:'approved', notes:'Covers the Winter Holidays' },
@@ -35,11 +37,34 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
   );
 }
 
-/** `embedded`: shown inside the Policy Rules card on My Dashboard (no page heading or padding). */
+/** `embedded`: shown inside the Policy Rules card on My Dashboard (no page heading or padding).
+ *  The main administrator also gets a Labour Efficiency card next to the Leave of Absence & Vacation rules. */
 export default function PolicyReference({ onApplyLoan, embedded = false }: { onApplyLoan?: () => void; embedded?: boolean }) {
+  const { user } = useAuth();
+  const showLabour = !!user?.primary;
+  const [card, setCard] = useState<'leave' | 'labour'>('leave');
+  const cards = [
+    { id: 'leave' as const, title: 'Leave of Absence & Vacation Rules', sub: 'Blocks, eligibility, documents, coverage limits and approval', Icon: Plane, tone: 'bg-emerald-100 text-emerald-700' },
+    { id: 'labour' as const, title: 'Labour Efficiency', sub: 'How efficiency is measured, overtime and fatigue limits, benchmarks', Icon: Timer, tone: 'bg-lime-100 text-lime-700' },
+  ];
   return (
     <div className={embedded ? 'space-y-6' : 'p-4 md:p-8 max-w-4xl space-y-6'}>
-      {!embedded && <div><h1 className='text-3xl md:text-4xl font-bold text-gray-900'>Policy Reference</h1><p className='text-gray-500 text-sm'>Hollandia Leave of Absence &amp; Vacation Policy</p></div>}
+      {!embedded && <div><h1 className='text-3xl md:text-4xl font-bold text-gray-900'>{showLabour ? 'Policy Rules' : 'Policy Reference'}</h1><p className='text-gray-500 text-sm'>{showLabour ? 'Leave of Absence & Vacation Policy, and Labour Efficiency rules and benchmarks' : 'Hollandia Leave of Absence & Vacation Policy'}</p></div>}
+
+      {showLabour && (
+        <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
+          {cards.map(c => (
+            <button key={c.id} type='button' onClick={() => setCard(c.id)} aria-pressed={card === c.id}
+              className={`card p-4 text-left flex items-start gap-3 transition-all hover:shadow-md ${card === c.id ? 'ring-2 ring-brand-500 bg-brand-50/40' : 'hover:border-brand-300'}`}>
+              <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${c.tone}`}><c.Icon size={20} /></span>
+              <span><span className='block font-bold text-gray-900'>{c.title}</span><span className='block text-xs text-gray-500 mt-0.5'>{c.sub}</span></span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {showLabour && card === 'labour' ? <LabourBenchmarks /> : <>
+      {showLabour && <h2 className='text-xl font-bold text-gray-900 flex items-center gap-2'><Plane size={18} className='text-emerald-600' /> Leave of Absence &amp; Vacation Rules</h2>}
 
       <Section icon={<Calendar size={16} />} title='Annual Leave Scheduling Blocks'>
         <div className='space-y-2'>
@@ -100,6 +125,7 @@ export default function PolicyReference({ onApplyLoan, embedded = false }: { onA
           <div className='flex gap-3'><span className='text-brand-600 font-bold'>•</span><div>Requests meeting all eligibility, documentation, and departmental criteria will be prioritized for approval.</div></div>
         </div>
       </Section>
+      </>}
     </div>
   );
 }
