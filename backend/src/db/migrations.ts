@@ -508,12 +508,13 @@ export function runMigrations(): void {
     created_at      TEXT NOT NULL,
     created_by_name TEXT
   )`);
-  // TA 100 hours were uploaded by mistake under 2027 week 49, a week that has not happened yet. Only the TA 100 hours
-  // are removed (contractor hours, stems and notes are left as they are). The clean-up stops before late November 2027
-  // so a real 2027 week 49 upload is never touched.
+  // A week (dates 11/30/2026 – 12/06/2026) was uploaded by mistake as 2027 week 49, a week that has not happened yet.
+  // Everything saved for 2027 week 49 is removed completely: TA 100 hours, contractor hours, stems and notes.
+  // The clean-up stops before late November 2027 so a real 2027 week 49 upload is never touched.
   if (new Date() < new Date('2027-11-29T00:00:00Z')) {
-    const removed = db.prepare(`DELETE FROM labour_hours WHERE year = 2027 AND week = 49`).run().changes;
-    if (removed) console.log(`[DB] Removed ${removed} TA 100 hours row(s) uploaded by mistake for 2027 week 49.`);
+    const removed = db.transaction(() => ['labour_hours', 'labour_contractors', 'labour_stems', 'labour_notes']
+      .map(t => `${t}: ${db.prepare(`DELETE FROM ${t} WHERE year = 2027 AND week = 49`).run().changes}`))();
+    if (removed.some(r => !r.endsWith(': 0'))) console.log(`[DB] Removed all data uploaded by mistake for 2027 week 49 (${removed.join(', ')}).`);
   }
 
   // Birthday and work anniversary greetings already sent (one per person, kind and year).
