@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarRange, Flower2, Clock, Users, HardHat, Palmtree, TrendingUp, TrendingDown, Printer, Download, Save, RotateCcw, Settings2, ChevronDown, Info, ClipboardPaste } from 'lucide-react';
 import { labourApi, parseTable, toNum } from '../api/labour';
-import type { LabourWeek, LabourLimits, ForecastSettings, ForecastData } from '../api/labour';
+import type { LabourWeek, LabourLimits, ForecastSettings, ForecastData, ForecastLeaveWeek } from '../api/labour';
 import { buildForecast, isoWeekOf } from '../utils/labourForecast';
 import type { ForecastRow } from '../utils/labourForecast';
 
@@ -15,7 +15,7 @@ const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, 
 const pctTxt = (n: number) => `${n >= 0 ? '+' : ''}${(n * 100).toFixed(1)}%`;
 const md = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`;
 const errMsg = (e: unknown, d: string) => (e as { response?: { data?: { error?: string } } })?.response?.data?.error || (e instanceof Error ? e.message : d);
-const DEFAULTS: ForecastSettings = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null, productivityGain: 0 };
+const DEFAULTS: ForecastSettings = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null, productivityGain: 0, leave: 'approved' };
 
 function Change({ now, before, invert = false }: { now: number | null; before: number | null; invert?: boolean }) {
   if (now == null || before == null || before === 0) return null;
@@ -95,7 +95,20 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
     return m;
   }, [data, edits]);
 
-  const fc = useMemo(() => buildForecast({ weeks, year, settings: draft, plan, includeDumped, otLimit: limits.otRatio, defaultCrew: latestCrew }), [weeks, year, draft, plan, includeDumped, limits.otRatio, latestCrew]);
+  // Leave recorded in the app, per week, as chosen in the parameters (approved, approved + pending, or none).
+  const leaveWeeks = useMemo(() => new Map((data?.leave || []).map(l => [l.week, l])), [data]);
+  const leaveMap = useMemo(() => {
+    const m = new Map<number, number>();
+    if (draft.leave === 'none') return m;
+    for (const l of data?.leave || []) { const v = l.approved + (draft.leave === 'all' ? l.pending : 0); if (v > 0) m.set(l.week, v); }
+    return m;
+  }, [data, draft.leave]);
+  const leaveTotals = useMemo(() => (data?.leave || []).reduce((s, l) => ({ approved: s.approved + l.approved, pending: s.pending + l.pending }), { approved: 0, pending: 0 }), [data]);
+  // Recorded leave is taken off separately, so the full active roster is the core crew unless HR sets another number.
+  const defaultCrew = data?.rosterActive || latestCrew;
+  const leavePeople = (week: number) => (leaveWeeks.get(week)?.people || []).filter(p => draft.leave === 'all' || (draft.leave === 'approved' && p.status === 'APPROVED'));
+
+  const fc = useMemo(() => buildForecast({ weeks, year, settings: draft, plan, includeDumped, otLimit: limits.otRatio, defaultCrew, leave: leaveMap }), [weeks, year, draft, plan, includeDumped, limits.otRatio, defaultCrew, leaveMap]);
   const t = fc.totals, base = draft.baseYear;
   const settingsDirty = !!data && JSON.stringify(draft) !== JSON.stringify(data.settings);
 
@@ -119,10 +132,12 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
   const pasted = useMemo(() => (pasteText.trim() ? parsePlan(pasteText, year) : []), [pasteText, year]);
 
   const exportCsv = () => {
-    const head = ['Week', 'Start', 'End', `${base} stems`, 'Expected stems', 'Source', `${base} labour hours`, 'Labour hours needed', 'Target stems per hour', `${base} manpower`, 'Manpower needed', 'Employees', 'Contractors', 'Spare employees'];
+    const head = ['Week', 'Start', 'End', `${base} stems`, 'Expected stems', 'Source', `${base} labour hours`, 'Labour hours needed', 'Target stems per hour', `${base} manpower`, 'Manpower needed', 'On leave (person-weeks)', 'Crew available', 'Employees', 'Contractors', 'Spare employees', 'Employees on leave'];
     const iso = (d: Date) => d.toISOString().slice(0, 10);
     const lines = fc.rows.map(r => [r.week, iso(r.start), iso(r.end), r.baseStems ?? '', r.expectedStems ?? '', r.planned ? 'Harvest plan' : `${base} x growth`,
-      r.baseHours?.toFixed(1) ?? '', r.hours?.toFixed(1) ?? '', r.rate?.toFixed(1) ?? '', r.baseManpower?.toFixed(1) ?? '', r.manpower ?? '', r.employees ?? '', r.contractors ?? '', r.spare ?? '']);
+      r.baseHours?.toFixed(1) ?? '', r.hours?.toFixed(1) ?? '', r.rate?.toFixed(1) ?? '', r.baseManpower?.toFixed(1) ?? '', r.manpower ?? '',
+      r.onLeave.toFixed(1), r.available.toFixed(1), r.employees ?? '', r.contractors ?? '', r.spare ?? '',
+      leavePeople(r.week).map(p => `${p.name} (${p.days}d${p.status === 'PENDING' ? ', pending' : ''})`).join('; ')]);
     const csv = [head, ...lines].map(l => l.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
@@ -133,7 +148,7 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
 
   const yearOptions = [...new Set([now.year, now.year + 1, now.year + 2, year])].sort();
   const set = <K extends keyof ForecastSettings>(k: K, v: ForecastSettings[K]) => setDraft(d => ({ ...d, [k]: v }));
-  const maxBar = Math.max(1, ...fc.rows.map(r => Math.max(r.manpower ?? 0, r.baseManpower ?? 0)), fc.coreCrew);
+  const maxBar = Math.max(1, ...fc.rows.map(r => Math.max(r.manpower ?? 0, r.baseManpower ?? 0, r.available)));
   const m = fc.model;
 
   return (
@@ -180,12 +195,21 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
               <label className="text-xs font-semibold text-gray-600">Standard hours per person per week
                 <input type="number" step="0.5" className="form-input mt-1" value={draft.hoursPerWorker} onChange={e => set('hoursPerWorker', parseFloat(e.target.value) || 40)} />
               </label>
-              <label className="text-xs font-semibold text-gray-600">Absence &amp; leave allowance
+              <label className="text-xs font-semibold text-gray-600">Unplanned absence allowance
                 <div className="flex items-center gap-1 mt-1"><input type="number" step="0.5" min="0" className="form-input" value={+(draft.absence * 100).toFixed(2)} onChange={e => set('absence', Math.max(0, (parseFloat(e.target.value) || 0) / 100))} /><span className="text-gray-500">%</span></div>
+                <span className="block font-normal text-[10px] text-gray-400 mt-0.5">Sick days and no-shows. Leave recorded in the app is taken off separately.</span>
               </label>
               <label className="text-xs font-semibold text-gray-600">Core crew (employees)
-                <input type="number" min="0" className="form-input mt-1" placeholder={`${latestCrew} (latest week)`} value={draft.coreCrew ?? ''} onChange={e => set('coreCrew', e.target.value === '' ? null : Math.max(0, parseInt(e.target.value, 10) || 0))} />
-                <span className="block font-normal text-[10px] text-gray-400 mt-0.5">Blank = {latestCrew}, the people on the latest TA 100 week{data ? ` · ${data.rosterActive} active on the roster` : ''}</span>
+                <input type="number" min="0" className="form-input mt-1" placeholder={`${defaultCrew} (active roster)`} value={draft.coreCrew ?? ''} onChange={e => set('coreCrew', e.target.value === '' ? null : Math.max(0, parseInt(e.target.value, 10) || 0))} />
+                <span className="block font-normal text-[10px] text-gray-400 mt-0.5">Blank = {defaultCrew} active on the Employee Roster · {latestCrew} on the latest TA 100 week</span>
+              </label>
+              <label className="text-xs font-semibold text-gray-600">Employees on leave (recorded in the app)
+                <select className="form-select mt-1" value={draft.leave} onChange={e => set('leave', e.target.value as ForecastSettings['leave'])}>
+                  <option value="approved">Take off approved leave</option>
+                  <option value="all">Take off approved + pending leave</option>
+                  <option value="none">Do not take off leave</option>
+                </select>
+                <span className="block font-normal text-[10px] text-gray-400 mt-0.5">{year}: {n1(leaveTotals.approved)} approved · {n1(leaveTotals.pending)} pending person-weeks</span>
               </label>
               <label className="text-xs font-semibold text-gray-600 flex items-start gap-2 pt-5">
                 <input type="checkbox" className="mt-0.5" checked={draft.useOvertime} onChange={e => set('useOvertime', e.target.checked)} />
@@ -217,32 +241,47 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
           <Stat icon={<Users size={18} />} tone="bg-blue-50 text-blue-700" label="Average manpower per week" value={n1(t.avgManpower)}
             sub={<>{t.baseAvgManpower != null && <span>{base}: {n1(t.baseAvgManpower)}</span>}<Change now={t.avgManpower} before={t.baseAvgManpower} invert /></>} />
           <Stat icon={<HardHat size={18} />} tone="bg-amber-50 text-amber-700" label={`Peak: week ${t.peak?.week ?? '–'}`} value={t.peak ? `${t.peak.manpower} people` : '–'}
-            sub={<span>{t.contractorWeeks} week(s) above the core crew of {fc.coreCrew} · {n0(t.contractorPersonWeeks)} contractor person-weeks</span>} />
+            sub={<span>{t.contractorWeeks} week(s) above the crew available · {n0(t.contractorPersonWeeks)} contractor person-weeks</span>} />
           <Stat icon={<Palmtree size={18} />} tone="bg-teal-50 text-teal-700" label={`Lowest: week ${t.low?.week ?? '–'}`} value={t.low ? `${t.low.manpower} people` : '–'}
-            sub={<span>{t.spareWeeks} week(s) below the core crew · {n0(t.sparePersonWeeks)} spare person-weeks for vacation</span>} />
+            sub={<span>{t.spareWeeks} week(s) below the crew available · {n0(t.sparePersonWeeks)} spare person-weeks for vacation</span>} />
+        </div>
+
+        {/* Leave recorded in the app */}
+        <div className="rounded-lg bg-teal-50 border border-teal-200 text-teal-900 text-xs px-4 py-3 flex flex-wrap items-start gap-x-4 gap-y-1">
+          <p className="font-semibold flex items-center gap-1.5"><Palmtree size={14} /> Leave recorded in the app</p>
+          {draft.leave === 'none' ? <p>Not taken off the core crew (parameter set to &ldquo;Do not take off leave&rdquo;).</p> : t.leaveWeeks === 0 ? (
+            <p>No {draft.leave === 'all' ? 'approved or pending' : 'approved'} leave falls in {year} yet; the full core crew of {fc.coreCrew} is available every week.</p>
+          ) : (
+            <p>
+              <b>{n1(t.leavePersonWeeks)} person-weeks</b> of {draft.leave === 'all' ? 'approved and pending' : 'approved'} leave across <b>{t.leaveWeeks} week(s)</b> are taken off the core crew of {fc.coreCrew}.
+              {(() => { const top = [...fc.rows].sort((a, b) => b.onLeave - a.onLeave)[0]; return top && top.onLeave > 0 ? <> Most away: week {top.week} ({n1(top.onLeave)} people, {n1(top.available)} available).</> : null; })()}
+              {t.leaveContractorWeeks > 0 && <> <b className="text-amber-800">{t.leaveContractorWeeks} week(s) need contractors only because of leave.</b></>}
+              {draft.leave === 'approved' && leaveTotals.pending > 0 && <> {n1(leaveTotals.pending)} pending person-weeks are not counted yet.</>}
+            </p>
+          )}
         </div>
 
         {/* Chart */}
         <div className="card p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div><h3 className="font-bold text-gray-900 flex items-center gap-2"><Users size={16} className="text-blue-600" /> Manpower needed per week</h3>
-              <p className="text-[11px] text-gray-500">Employees up to the core crew, contractors above it; the grey tick is what {base} actually used.</p></div>
+              <p className="text-[11px] text-gray-500">Employees up to the crew available (core crew less those on leave), contractors above it; the grey tick is what {base} actually used.</p></div>
             <div className="flex flex-wrap gap-3 text-[11px] text-gray-600">
               <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-blue-600" />Employees</span>
               <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-500" />Contractors</span>
               <span className="flex items-center gap-1"><span className="w-3 h-0.5 bg-gray-700" />{base} manpower</span>
-              <span className="flex items-center gap-1"><span className="w-3 border-t border-dashed border-red-400" />Core crew ({fc.coreCrew})</span>
+              <span className="flex items-center gap-1"><span className="w-3 border-t-2 border-dashed border-red-400" />Crew available (core {fc.coreCrew} − leave)</span>
             </div>
           </div>
           <div className="relative h-56 border-b border-gray-200">
-            <div className="absolute left-0 right-0 border-t border-dashed border-red-400 z-10 pointer-events-none" style={{ bottom: `${(fc.coreCrew / maxBar) * 100}%` }} />
             <div className="absolute inset-0 flex items-end gap-[2px]">
               {fc.rows.map(r => (
                 <div key={r.week} className="flex-1 min-w-0 h-full flex flex-col justify-end relative group"
-                  title={`Week ${r.week} (${md(r.start)} – ${md(r.end)}): ${r.manpower ?? '–'} people (${r.employees ?? 0} employees + ${r.contractors ?? 0} contractors) for ${r.expectedStems == null ? '–' : n0(r.expectedStems)} stems${r.baseManpower != null ? ` · ${base}: ${n1(r.baseManpower)}` : ''}`}>
+                  title={`Week ${r.week} (${md(r.start)} – ${md(r.end)}): ${r.manpower ?? '–'} people (${r.employees ?? 0} employees + ${r.contractors ?? 0} contractors) for ${r.expectedStems == null ? '–' : n0(r.expectedStems)} stems · crew available ${n1(r.available)}${r.onLeave ? ` (${n1(r.onLeave)} on leave)` : ''}${r.baseManpower != null ? ` · ${base}: ${n1(r.baseManpower)}` : ''}`}>
                   {r.contractors ? <div className="bg-amber-500 rounded-t-sm" style={{ height: `${(r.contractors / maxBar) * 100}%` }} /> : null}
                   <div className={`bg-blue-600 ${r.contractors ? '' : 'rounded-t-sm'} group-hover:bg-blue-700`} style={{ height: `${((r.employees ?? 0) / maxBar) * 100}%` }} />
                   {r.baseManpower != null && <div className="absolute left-0 right-0 h-0.5 bg-gray-700" style={{ bottom: `${(r.baseManpower / maxBar) * 100}%` }} />}
+                  <div className="absolute -left-px -right-px border-t-2 border-dashed border-red-400 pointer-events-none" style={{ bottom: `${(r.available / maxBar) * 100}%` }} />
                 </div>
               ))}
             </div>
@@ -259,7 +298,7 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
           ) : (
             <p>{base} has {m.points} weeks of data, too few for a volume model, so its overall {m.baseRate == null ? '–' : n1(m.baseRate)} stems per labour hour is used with a seasonal adjustment.</p>
           )}
-          <p>No week is planned above {base}&apos;s best {m.bestRate == null ? '–' : n1(m.bestRate)} stems per labour hour. Manpower = hours ÷ {n1(fc.capacity)} h per person ({draft.hoursPerWorker} h{draft.useOvertime ? ` + overtime within the ${(limits.otRatio * 100).toFixed(0)}% limit` : ''}{draft.absence ? `, less ${(draft.absence * 100).toFixed(1)}% absence` : ''}), rounded up. Stems {includeDumped ? 'include' : 'exclude'} the dumped stems (the Dumped stems switch above).</p>
+          <p>No week is planned above {base}&apos;s best {m.bestRate == null ? '–' : n1(m.bestRate)} stems per labour hour. Manpower = hours ÷ {n1(fc.capacity)} h per person ({draft.hoursPerWorker} h{draft.useOvertime ? ` + overtime within the ${(limits.otRatio * 100).toFixed(0)}% limit` : ''}{draft.absence ? `, less ${(draft.absence * 100).toFixed(1)}% unplanned absence` : ''}), rounded up. Employees on {draft.leave === 'none' ? 'leave are not taken off' : `${draft.leave === 'all' ? 'approved or pending' : 'approved'} leave in the app are taken off the core crew for the days they are away`}; anyone needed beyond the crew available is a contractor. Stems {includeDumped ? 'include' : 'exclude'} the dumped stems (the Dumped stems switch above).</p>
         </div>
 
         {/* Week by week */}
@@ -302,13 +341,15 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
                   <th className="px-2 py-2.5 text-right bg-[#14513c]">Target stems/h</th>
                   <th className="px-2 py-2.5 text-right">{base} manpower</th>
                   <th className="px-2 py-2.5 text-right bg-[#14513c]">Manpower needed</th>
+                  <th className="px-2 py-2.5 text-right bg-[#1f5f5a]" title="Person-weeks of employees on leave recorded in the app (number of people in brackets)">On leave</th>
+                  <th className="px-2 py-2.5 text-right">Crew available</th>
                   <th className="px-2 py-2.5 text-right">Employees</th>
                   <th className="px-2 py-2.5 text-right bg-[#5c4a1d]">Contractors</th>
                   <th className="px-2 py-2.5 text-right">Spare</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {fc.rows.map(r => <Row key={r.week} r={r} canEdit={canEdit} edit={edits.get(r.week)} isCurrent={year === now.year && r.week === now.week}
+                {fc.rows.map(r => <Row key={r.week} r={r} canEdit={canEdit} edit={edits.get(r.week)} isCurrent={year === now.year && r.week === now.week} leave={leavePeople(r.week)}
                   onEdit={v => setEdits(m0 => { const m2 = new Map(m0); const saved = data?.plan.find(p => p.week === r.week); if ((saved ? String(saved.expectedStems) : '') === v.replace(/[,\s]/g, '')) m2.delete(r.week); else m2.set(r.week, v); return m2; })} />)}
               </tbody>
               <tfoot className="bg-gray-50 font-semibold text-gray-800 border-t-2 border-gray-200">
@@ -322,19 +363,20 @@ export default function LabourForecast({ weeks, limits, includeDumped, canEdit }
                   <td className="px-2 py-2 text-right">{t.rate == null ? '–' : n1(t.rate)}</td>
                   <td className="px-2 py-2 text-right">{t.baseAvgManpower == null ? '–' : n1(t.baseAvgManpower)}</td>
                   <td className="px-2 py-2 text-right">{n1(t.avgManpower)}</td>
-                  <td className="px-2 py-2 text-right" colSpan={3}><span className="text-[11px] font-normal text-gray-500">{n0(t.contractorPersonWeeks)} contractor · {n0(t.sparePersonWeeks)} spare person-weeks</span></td>
+                  <td className="px-2 py-2 text-right">{n1(t.leavePersonWeeks)}</td>
+                  <td className="px-2 py-2 text-right" colSpan={4}><span className="text-[11px] font-normal text-gray-500">{n0(t.contractorPersonWeeks)} contractor · {n0(t.sparePersonWeeks)} spare person-weeks</span></td>
                 </tr>
               </tfoot>
             </table>
           </div>
-          <p className="px-4 py-2 text-[10px] text-gray-400 border-t border-gray-100">Hours = employee hours worked (regular + overtime) + contractor hours. {base} manpower = employees who worked + the average contract workers per day. Manpower needed is rounded up to whole people. Spare = core crew employees not needed that week (schedule vacation or reduce hours). A <b>plan</b> badge marks weeks with HR&apos;s expected stems.</p>
+          <p className="px-4 py-2 text-[10px] text-gray-400 border-t border-gray-100">Hours = employee hours worked (regular + overtime) + contractor hours. {base} manpower = employees who worked + the average contract workers per day. Manpower needed is rounded up to whole people. On leave = person-weeks of employees away on leave recorded in the app (3 days = 0.4; hover to see who). Crew available = core crew − on leave. Spare = available employees not needed that week (schedule vacation or reduce hours). A <b>plan</b> badge marks weeks with HR&apos;s expected stems.</p>
         </div>
       </>}
     </div>
   );
 }
 
-function Row({ r, canEdit, edit, onEdit, isCurrent }: { r: ForecastRow; canEdit: boolean; edit: string | undefined; onEdit: (v: string) => void; isCurrent: boolean }) {
+function Row({ r, canEdit, edit, onEdit, isCurrent, leave }: { r: ForecastRow; canEdit: boolean; edit: string | undefined; onEdit: (v: string) => void; isCurrent: boolean; leave: ForecastLeaveWeek['people'] }) {
   const dash = <span className="text-gray-300">–</span>;
   const diff = r.manpower != null && r.baseManpower != null ? r.manpower - r.baseManpower : null;
   return (
@@ -360,6 +402,10 @@ function Row({ r, canEdit, edit, onEdit, isCurrent }: { r: ForecastRow; canEdit:
         {r.manpower == null ? dash : <span className="font-bold text-gray-900">{r.manpower}</span>}
         {diff != null && Math.abs(diff) >= 0.5 && <span className={`ml-1 text-[10px] font-semibold ${diff < 0 ? 'text-emerald-700' : 'text-red-600'}`}>{diff > 0 ? '+' : ''}{n0(diff)}</span>}
       </td>
+      <td className="px-2 py-1.5 text-right bg-teal-50/40" title={leave.length ? leave.map(p => `${p.name} — ${p.department}, ${p.days} day${p.days === 1 ? '' : 's'}${p.category ? ` (${p.category})` : ''}${p.status === 'PENDING' ? ' · pending' : ''}`).join('\n') : undefined}>
+        {r.onLeave > 0 ? <span className="text-teal-800 font-semibold cursor-help underline decoration-dotted">{n1(r.onLeave)}<span className="font-normal text-[10px] text-teal-700"> ({leave.length})</span></span> : dash}
+      </td>
+      <td className="px-2 py-1.5 text-right text-gray-600">{n1(r.available)}</td>
       <td className="px-2 py-1.5 text-right">{r.employees == null ? dash : r.employees}</td>
       <td className="px-2 py-1.5 text-right bg-amber-50/50">{r.contractors ? <span className="font-bold text-amber-800">{r.contractors}</span> : dash}</td>
       <td className="px-2 py-1.5 text-right">{r.spare ? <span className="text-teal-700">{r.spare}</span> : dash}</td>

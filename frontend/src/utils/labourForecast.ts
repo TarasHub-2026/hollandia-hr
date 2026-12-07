@@ -12,8 +12,9 @@ import type { LabourWeek, ForecastSettings } from '../api/labour';
  *    not the average. A week can never be planned more efficient than the best week of the model year.
  * 3. Expected stems: HR's harvest plan for the week, or the model year's stems for the same week × (1 + growth).
  * 4. Manpower: hours needed ÷ hours one person can give in the week (standard hours, plus overtime up to the company
- *    overtime limit if chosen, less the absence allowance), rounded up. A core crew of employees covers the base load;
- *    weeks above it need contractors, weeks below it have spare capacity (the best weeks to schedule vacation).
+ *    overtime limit if chosen, less the unplanned absence allowance), rounded up. A core crew of employees covers the
+ *    base load, less the employees on leave that week as recorded in the app (approved, or approved and pending leave
+ *    requests); weeks above the crew that is available need contractors, weeks below it have spare capacity.
  */
 
 export interface ForecastModel {
@@ -34,6 +35,8 @@ export interface ForecastRow {
   expectedStems: number | null; planned: boolean;
   hours: number | null; rate: number | null;
   manpowerExact: number | null; manpower: number | null;
+  onLeave: number;             // person-weeks of the core crew on leave (recorded in the app)
+  available: number;           // core crew less the employees on leave
   employees: number | null; contractors: number | null; spare: number | null;
 }
 
@@ -43,6 +46,7 @@ export interface Forecast {
     stems: number; hours: number; baseHours: number; baseStems: number; rate: number | null; baseRate: number | null;
     avgManpower: number; peak: ForecastRow | null; low: ForecastRow | null;
     contractorWeeks: number; contractorPersonWeeks: number; spareWeeks: number; sparePersonWeeks: number;
+    leavePersonWeeks: number; leaveWeeks: number; leaveContractorWeeks: number;
     baseAvgManpower: number | null; comparedWeeks: number; baseComparedHours: number; comparedHours: number;
   };
 }
@@ -77,8 +81,10 @@ const hoursOf = (w: LabourWeek) => w.worked + w.contractorHours;
 export function buildForecast(opts: {
   weeks: LabourWeek[]; year: number; settings: ForecastSettings; plan: Map<number, number>;
   includeDumped: boolean; otLimit: number; defaultCrew: number;
+  /** Person-weeks of employees on leave each week (recorded in the app), already filtered by the leave setting. */
+  leave?: Map<number, number>;
 }): Forecast {
-  const { weeks, year, settings, plan, includeDumped, otLimit, defaultCrew } = opts;
+  const { weeks, year, settings, plan, includeDumped, otLimit, defaultCrew, leave } = opts;
   const efficient = settings.model === 'efficient';
   const baseWeeks = weeks.filter(w => w.year === settings.baseYear);
   const baseByWeek = new Map(baseWeeks.map(w => [w.week, w]));
@@ -137,15 +143,19 @@ export function buildForecast(opts: {
     const hours = kind === 'none' || expectedStems == null ? null : hoursFor(week, expectedStems);
     const manpowerExact = hours == null || capacity <= 0 ? null : hours / capacity;
     const manpower = manpowerExact == null ? null : Math.ceil(manpowerExact - 1e-9);
+    // Employees on leave are not available that week; whoever is needed beyond the crew that is left is a contractor.
+    const onLeave = Math.min(coreCrew, leave?.get(week) || 0);
+    const available = Math.max(0, coreCrew - onLeave);
+    const contractors = manpower == null ? null : Math.max(0, Math.ceil(manpower - available - 1e-9));
+    const employees = manpower == null || contractors == null ? null : manpower - contractors;
     rows.push({
       week, start, end, base, baseStems, baseHours, baseManpower,
       baseRate: baseStems != null && baseHours ? baseStems / baseHours : null,
       expectedStems, planned, hours,
       rate: hours && expectedStems != null ? expectedStems / hours : null,
-      manpowerExact, manpower,
-      employees: manpower == null ? null : Math.min(manpower, coreCrew),
-      contractors: manpower == null ? null : Math.max(0, manpower - coreCrew),
-      spare: manpower == null ? null : Math.max(0, coreCrew - manpower),
+      manpowerExact, manpower, onLeave, available,
+      employees, contractors,
+      spare: employees == null ? null : Math.max(0, Math.floor(available - employees + 1e-9)),
     });
   }
 
@@ -165,6 +175,9 @@ export function buildForecast(opts: {
       peak: byManpower[0] || null, low: byManpower[byManpower.length - 1] || null,
       contractorWeeks: done.filter(r => r.contractors! > 0).length, contractorPersonWeeks: sum(r => r.contractors),
       spareWeeks: done.filter(r => r.spare! > 0).length, sparePersonWeeks: sum(r => r.spare),
+      leavePersonWeeks: rows.reduce((s, r) => s + r.onLeave, 0), leaveWeeks: rows.filter(r => r.onLeave > 0).length,
+      // Weeks that need contractors only because of leave (the full core crew would have covered them).
+      leaveContractorWeeks: done.filter(r => r.contractors! > 0 && r.manpower! <= coreCrew).length,
       baseAvgManpower: compared.length ? sum(r => r.baseManpower, compared) / compared.length : null,
       comparedWeeks: compared.length, baseComparedHours: sum(r => r.baseHours, compared), comparedHours: sum(r => r.hours, compared),
     },

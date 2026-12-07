@@ -57,9 +57,15 @@ export const labourApi = {
 export interface ForecastSettings {
   baseYear: number; growth: number; model: 'efficient' | 'typical'; hoursPerWorker: number; useOvertime: boolean;
   absence: number; coreCrew: number | null; productivityGain: number;
+  /** Leave recorded in the app taken off the core crew each week: approved only, approved and pending, or none. */
+  leave: 'approved' | 'all' | 'none';
+}
+export interface ForecastLeaveWeek {
+  week: number; approved: number; pending: number;  // person-weeks away (a full week = 1)
+  people: { name: string; department: string; status: 'APPROVED' | 'PENDING'; days: number; category: string | null }[];
 }
 export interface ForecastData {
-  year: number; settings: ForecastSettings; saved: boolean; rosterActive: number;
+  year: number; settings: ForecastSettings; saved: boolean; rosterActive: number; leave: ForecastLeaveWeek[];
   plan: { week: number; expectedStems: number; updatedAt: string; updatedBy: string | null }[];
 }
 

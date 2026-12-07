@@ -5,6 +5,8 @@ import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
 import { LABOUR_OT_RATIO_LIMIT, LABOUR_OT_AMBER_HOURS, LABOUR_WORKED_RED_HOURS } from '../data/policy';
 import { PRIMARY_ADMIN_ID } from './adminAccess';
+import { isoYear, leaveWeeks } from '../services/labourLeave';
+import type { LeaveRow } from '../services/labourLeave';
 import { DEPARTMENT_LABELS } from '../types/index';
 import type { Department } from '../types/index';
 
@@ -387,7 +389,7 @@ router.delete('/code-map/:code', (req: Request, res: Response) => {
 // to harvest each week and the forecast settings, so everyone opening the forecast sees the same plan.
 
 const FORECAST_KEY = (year: number) => `labour_forecast_settings_${year}`;
-const FORECAST_DEFAULTS = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null as number | null, productivityGain: 0 };
+const FORECAST_DEFAULTS = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null as number | null, productivityGain: 0, leave: 'approved' };
 type ForecastSettings = typeof FORECAST_DEFAULTS;
 const cleanSettings = (v: Record<string, unknown> | null | undefined): ForecastSettings => {
   const s = v || {};
@@ -401,6 +403,8 @@ const cleanSettings = (v: Record<string, unknown> | null | undefined): ForecastS
     absence: n(s.absence, 0, 0.5, 0),
     coreCrew: s.coreCrew == null || s.coreCrew === '' ? null : Math.round(n(s.coreCrew, 0, 5000, 0)),
     productivityGain: n(s.productivityGain, -0.5, 0.5, 0),
+    // Leave recorded in the app taken off the core crew: approved only, approved and pending, or not at all.
+    leave: s.leave === 'all' || s.leave === 'none' ? s.leave : 'approved',
   };
 };
 
@@ -412,9 +416,18 @@ router.get('/forecast', (req: Request, res: Response) => {
   let saved: Record<string, unknown> | null = null;
   try { saved = row ? JSON.parse(row.value) : null; } catch { saved = null; }
   const plan = db.prepare(`SELECT week, expected_stems AS expectedStems, updated_at AS updatedAt, updated_by_name AS updatedBy FROM labour_forecast WHERE year = ? ORDER BY week`).all(year);
-  const rosterActive = rosterIndex().all.filter(e => e.active).length;
-  res.json({ year, settings: cleanSettings(saved), saved: !!row, plan, rosterActive });
+  const roster = rosterIndex().all.filter(e => e.active);
+  res.json({ year, settings: cleanSettings(saved), saved: !!row, plan, rosterActive: roster.length, leave: leaveByWeek(year, roster) });
 });
+
+/** Leave recorded in the app (approved and pending requests of active roster employees) for each ISO week of a year. */
+function leaveByWeek(year: number, roster: RosterEntry[]) {
+  const { first, last } = isoYear(year);
+  const leaves = db.prepare(`SELECT employee_id AS id, status, substr(start_date, 1, 10) AS s, substr(COALESCE(adjusted_end_date, end_date), 1, 10) AS e, purpose
+      FROM leave_requests WHERE status IN ('APPROVED', 'PENDING') AND substr(start_date, 1, 10) <= ? AND substr(COALESCE(adjusted_end_date, end_date), 1, 10) >= ?`)
+    .all(last, first) as LeaveRow[];
+  return leaveWeeks(year, new Map(roster.map(e => [e.id, { name: e.name, department: e.department }])), leaves);
+}
 
 // PUT /api/labour/forecast/settings  { year, settings }
 router.put('/forecast/settings', (req: Request, res: Response) => {
