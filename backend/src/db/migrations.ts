@@ -508,6 +508,13 @@ export function runMigrations(): void {
     created_at      TEXT NOT NULL,
     created_by_name TEXT
   )`);
+  // TA 100 hours were uploaded by mistake under 2027 week 49, a week that has not happened yet. Only the TA 100 hours
+  // are removed (contractor hours, stems and notes are left as they are). The clean-up stops before late November 2027
+  // so a real 2027 week 49 upload is never touched.
+  if (new Date() < new Date('2027-11-29T00:00:00Z')) {
+    const removed = db.prepare(`DELETE FROM labour_hours WHERE year = 2027 AND week = 49`).run().changes;
+    if (removed) console.log(`[DB] Removed ${removed} TA 100 hours row(s) uploaded by mistake for 2027 week 49.`);
+  }
 
   // Birthday and work anniversary greetings already sent (one per person, kind and year).
   db.exec(`CREATE TABLE IF NOT EXISTS greetings_sent (
