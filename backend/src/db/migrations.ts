@@ -508,6 +508,15 @@ export function runMigrations(): void {
     created_at      TEXT NOT NULL,
     created_by_name TEXT
   )`);
+  // Manpower forecast: the stems HR expects to harvest each week of a coming year (weeks left out use the model year × growth).
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_forecast (
+    year            INTEGER NOT NULL,
+    week            INTEGER NOT NULL,
+    expected_stems  INTEGER NOT NULL,
+    updated_at      TEXT NOT NULL,
+    updated_by_name TEXT,
+    PRIMARY KEY (year, week)
+  )`);
   // A week (dates 11/30/2026 – 12/06/2026) was uploaded by mistake as 2027 week 49, a week that has not happened yet.
   // Everything saved for 2027 week 49 is removed completely: TA 100 hours, contractor hours, stems and notes.
   // The clean-up stops before late November 2027 so a real 2027 week 49 upload is never touched.

@@ -8,6 +8,7 @@ import { labourApi, parseHours, parseContractors, parseStems } from '../api/labo
 import type { LabourWeek, LabourWeekDetail, LabourLimits, HoursRow, ContractorRow, StemsRow, Parsed, RiskLevel } from '../api/labour';
 import LabourReport from './LabourReport';
 import LabourRosterCheck from './LabourRosterCheck';
+import LabourForecast from './LabourForecast';
 
 const n0 = (n: number) => n.toLocaleString('en-CA', { maximumFractionDigits: 0 });
 const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -375,7 +376,7 @@ export default function LabourPage() {
   const [detail, setDetail] = useState<LabourWeekDetail | null>(null);
   // Bumped after every reload of the weeks, so the open week is fetched again (an upload can change it).
   const [version, setVersion] = useState(0);
-  const [view, setView] = useState<'weekly' | 'report' | 'roster'>('weekly');
+  const [view, setView] = useState<'weekly' | 'report' | 'forecast' | 'roster'>('weekly');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -424,6 +425,7 @@ export default function LabourPage() {
           <div className="flex rounded-xl overflow-hidden border border-gray-200 w-fit text-sm font-semibold print:hidden">
             <button className={`px-4 py-2 ${view === 'weekly' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('weekly')}>Weekly audit</button>
             <button className={`px-4 py-2 ${view === 'report' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('report')}>Year-over-year report</button>
+            <button className={`px-4 py-2 ${view === 'forecast' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('forecast')}>Manpower forecast</button>
             <button className={`px-4 py-2 ${view === 'roster' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('roster')}>Roster check</button>
           </div>
           {view === 'roster' ? <LabourRosterCheck weeks={weeks} canEdit={canEdit} onChanged={() => loadWeeks()} /> : <>
@@ -443,7 +445,7 @@ export default function LabourPage() {
             </div>
           </div>
 
-          {view === 'report' ? <LabourReport weeks={weeks} includeDumped={includeDumped} /> : <>
+          {view === 'report' ? <LabourReport weeks={weeks} includeDumped={includeDumped} /> : view === 'forecast' ? <LabourForecast weeks={weeks} limits={limits} includeDumped={includeDumped} canEdit={canEdit} /> : <>
           {detail?.summary && <WeekView key={sel} detail={detail} limits={limits} includeDumped={includeDumped} canEdit={canEdit} onChanged={loadDetail} onDeleted={() => loadWeeks()} />}
 
           <WeeklyTable weeks={weeks} limits={limits} includeDumped={includeDumped} selected={sel} onPick={k => { setSel(k); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />

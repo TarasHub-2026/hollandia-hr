@@ -33,6 +33,7 @@ const ACTIONS: Record<string, { label: string; tone: string }> = {
   LABOUR_CONTRACTORS_UPLOAD: { label: 'Contractor hours uploaded', tone: 'bg-lime-100 text-lime-800' },
   LABOUR_STEMS_SAVE: { label: 'Stems saved', tone: 'bg-lime-100 text-lime-800' },
   LABOUR_WEEK_DELETE: { label: 'Labour week removed', tone: 'bg-gray-200 text-gray-700' },
+  LABOUR_FORECAST_SAVE: { label: 'Manpower forecast updated', tone: 'bg-lime-100 text-lime-800' },
   LABOUR_NOTE: { label: 'Overtime note added', tone: 'bg-lime-100 text-lime-800' },
   LABOUR_NOTE_DELETE: { label: 'Overtime note removed', tone: 'bg-gray-200 text-gray-700' },
   LABOUR_CODE_MATCH: { label: 'TA 100 code matched to roster', tone: 'bg-lime-100 text-lime-800' },

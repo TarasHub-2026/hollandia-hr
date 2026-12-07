@@ -382,6 +382,76 @@ router.delete('/code-map/:code', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+// ── Manpower forecast ──────────────────────────────────────────────────────
+// The forecast itself is worked out in the browser from the uploaded weeks; the server keeps the stems HR expects
+// to harvest each week and the forecast settings, so everyone opening the forecast sees the same plan.
+
+const FORECAST_KEY = (year: number) => `labour_forecast_settings_${year}`;
+const FORECAST_DEFAULTS = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null as number | null, productivityGain: 0 };
+type ForecastSettings = typeof FORECAST_DEFAULTS;
+const cleanSettings = (v: Record<string, unknown> | null | undefined): ForecastSettings => {
+  const s = v || {};
+  const n = (x: unknown, min: number, max: number, d: number) => { const k = Number(x); return Number.isFinite(k) && k >= min && k <= max ? k : d; };
+  return {
+    baseYear: Math.round(n(s.baseYear, 2000, 2100, FORECAST_DEFAULTS.baseYear)),
+    growth: n(s.growth, -0.9, 5, 0),
+    model: s.model === 'typical' ? 'typical' : 'efficient',
+    hoursPerWorker: n(s.hoursPerWorker, 10, 80, 40),
+    useOvertime: s.useOvertime !== false,
+    absence: n(s.absence, 0, 0.5, 0),
+    coreCrew: s.coreCrew == null || s.coreCrew === '' ? null : Math.round(n(s.coreCrew, 0, 5000, 0)),
+    productivityGain: n(s.productivityGain, -0.5, 0.5, 0),
+  };
+};
+
+// GET /api/labour/forecast?year=2027
+router.get('/forecast', (req: Request, res: Response) => {
+  const year = int(req.query.year, 2000, 2100);
+  if (!year) { res.status(400).json({ error: 'Choose the forecast year.' }); return; }
+  const row = db.prepare(`SELECT value FROM app_settings WHERE key = ?`).get(FORECAST_KEY(year)) as { value: string } | undefined;
+  let saved: Record<string, unknown> | null = null;
+  try { saved = row ? JSON.parse(row.value) : null; } catch { saved = null; }
+  const plan = db.prepare(`SELECT week, expected_stems AS expectedStems, updated_at AS updatedAt, updated_by_name AS updatedBy FROM labour_forecast WHERE year = ? ORDER BY week`).all(year);
+  const rosterActive = rosterIndex().all.filter(e => e.active).length;
+  res.json({ year, settings: cleanSettings(saved), saved: !!row, plan, rosterActive });
+});
+
+// PUT /api/labour/forecast/settings  { year, settings }
+router.put('/forecast/settings', (req: Request, res: Response) => {
+  const year = int(req.body?.year, 2000, 2100);
+  if (!year) { res.status(400).json({ error: 'Choose the forecast year.' }); return; }
+  const s = cleanSettings(req.body?.settings);
+  db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)`).run(FORECAST_KEY(year), JSON.stringify(s));
+  logAudit(req, 'LABOUR_FORECAST_SAVE', { targetType: 'labour', targetName: `${year} manpower forecast`,
+    details: `Settings: model year ${s.baseYear}, ${s.model}, stems ${s.growth >= 0 ? '+' : ''}${Math.round(s.growth * 1000) / 10}%, ${s.hoursPerWorker} h/worker${s.coreCrew != null ? `, core crew ${s.coreCrew}` : ''}` });
+  res.json({ settings: s });
+});
+
+// PUT /api/labour/forecast  { year, rows: [{ week, expectedStems }] }  — expectedStems null (or blank) goes back to the model year
+router.put('/forecast', (req: Request, res: Response) => {
+  const year = int(req.body?.year, 2000, 2100);
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+  if (!year || !rows || !rows.length) { res.status(400).json({ error: 'Nothing to save.' }); return; }
+  const set: { week: number; stems: number }[] = [], clear: number[] = [];
+  for (const r of rows) {
+    const week = int(r?.week, 1, 53); if (!week) continue;
+    const blank = r.expectedStems === null || r.expectedStems === undefined || String(r.expectedStems).trim() === '';
+    if (blank) clear.push(week); else set.push({ week, stems: Math.round(num(r.expectedStems, 100000000)) });
+  }
+  if (!set.length && !clear.length) { res.status(400).json({ error: 'Each row needs a week number (1 to 53).' }); return; }
+  const now = new Date().toISOString(), name = who(req);
+  db.transaction(() => {
+    const up = db.prepare(`INSERT OR REPLACE INTO labour_forecast (year, week, expected_stems, updated_at, updated_by_name) VALUES (?,?,?,?,?)`);
+    for (const r of set) up.run(year, r.week, r.stems, now, name);
+    const del = db.prepare(`DELETE FROM labour_forecast WHERE year = ? AND week = ?`);
+    for (const w of clear) del.run(year, w);
+  })();
+  logAudit(req, 'LABOUR_FORECAST_SAVE', { targetType: 'labour', targetName: `${year} manpower forecast`,
+    details: set.length === 1 && !clear.length ? `Week ${set[0].week}: ${set[0].stems.toLocaleString('en-CA')} expected stems`
+      : `${set.length} week(s) of expected stems saved${clear.length ? `, ${clear.length} back to the model year` : ''}` });
+  res.json({ saved: set.length, cleared: clear.length });
+});
+
 // ── Notes on flagged employees ─────────────────────────────────────────────
 
 router.post('/notes', (req: Request, res: Response) => {

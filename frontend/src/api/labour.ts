@@ -48,7 +48,20 @@ export const labourApi = {
   rosterCheck: (year?: number, week?: number) => api.get<RosterCheck>('/api/labour/roster-check', { params: { year, week } }).then(r => r.data),
   matchCode: (code: string, employeeId: string) => api.post('/api/labour/code-map', { code, employeeId }).then(r => r.data),
   unmatchCode: (code: string) => api.delete(`/api/labour/code-map/${encodeURIComponent(code)}`).then(r => r.data),
+  forecast: (year: number) => api.get<ForecastData>('/api/labour/forecast', { params: { year } }).then(r => r.data),
+  saveForecastSettings: (year: number, settings: ForecastSettings) => api.put<{ settings: ForecastSettings }>('/api/labour/forecast/settings', { year, settings }).then(r => r.data),
+  saveForecastStems: (year: number, rows: { week: number; expectedStems: number | null }[]) => api.put<{ saved: number; cleared: number }>('/api/labour/forecast', { year, rows }).then(r => r.data),
 };
+
+/** Manpower forecast settings, saved per forecast year (see utils/labourForecast for how they are used). */
+export interface ForecastSettings {
+  baseYear: number; growth: number; model: 'efficient' | 'typical'; hoursPerWorker: number; useOvertime: boolean;
+  absence: number; coreCrew: number | null; productivityGain: number;
+}
+export interface ForecastData {
+  year: number; settings: ForecastSettings; saved: boolean; rosterActive: number;
+  plan: { week: number; expectedStems: number; updatedAt: string; updatedBy: string | null }[];
+}
 
 // â”€â”€ Reading the files HR already has (CSV download or cells pasted from Google Sheets) â”€â”€
 
