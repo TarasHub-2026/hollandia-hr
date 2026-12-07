@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Gauge, AlertTriangle, Flower2, Clock, HardHat, TrendingUp } from 'lucide-react';
 import { labourApi } from '../api/labour';
+import PolicySection from './PolicySection';
 import type { LabourWeek, LabourLimits } from '../api/labour';
 
 /**
@@ -67,9 +68,8 @@ export default function LabourBenchmarks() {
 
   return (
     <div className="space-y-6">
-      <div className="card overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-2"><Gauge size={16} className="text-brand-600" /><h2 className="font-semibold text-gray-800 text-lg">§1 — How Labour Efficiency Is Measured</h2></div>
-        <div className="px-5 py-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+      <PolicySection icon={<Gauge size={16} />} title="§1 — How Labour Efficiency Is Measured">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Rule icon={<Flower2 size={14} />} title="Stems per labour hour" tone="bg-emerald-50 border-emerald-200 text-emerald-900">
             Stems produced in the week ÷ labour hours. <b>Total stems include the dumped stems</b>; with &ldquo;Dumped: Excluded&rdquo; the dumped stems are taken off first.
           </Rule>
@@ -83,11 +83,10 @@ export default function LabourBenchmarks() {
             Each week is compared with <b>the same week last year</b> (Eff YoY %). Below last year shows red in the report; the year averages below are the overall benchmark.
           </Rule>
         </div>
-      </div>
+      </PolicySection>
 
-      <div className="card overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-2"><AlertTriangle size={16} className="text-brand-600" /><h2 className="font-semibold text-gray-800 text-lg">§2 — Overtime &amp; Fatigue Limits</h2></div>
-        <div className="px-5 py-4 space-y-2">
+      <PolicySection icon={<AlertTriangle size={16} />} title="§2 — Overtime & Fatigue Limits">
+        <div className="space-y-2">
           {[
             { label: 'Overtime ratio (company and each department)', value: `Above ${pct(limits.otRatio)} of hours worked`, tone: 'bg-red-100 text-red-800' },
             { label: 'Employee: excessive overtime', value: `${limits.otAmberHours}+ overtime hours in a week = Amber`, tone: 'bg-amber-100 text-amber-800' },
@@ -99,11 +98,10 @@ export default function LabourBenchmarks() {
           ))}
           <p className="text-xs text-gray-500 pt-1">Flagged employees are reviewed by HR and a note is recorded (for example &ldquo;Shift rebalanced&rdquo;). Names and departments come from the Employee Roster.</p>
         </div>
-      </div>
+      </PolicySection>
 
-      <div className="card overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-2"><TrendingUp size={16} className="text-brand-600" /><h2 className="font-semibold text-gray-800 text-lg">§3 — Efficiency Benchmarks</h2></div>
-        <div className="px-5 py-4 space-y-4">
+      <PolicySection icon={<TrendingUp size={16} />} title="§3 — Efficiency Benchmarks">
+        <div className="space-y-4">
           {error && <p className="text-sm text-red-600">{error}</p>}
           {!weeks && !error && <p className="text-sm text-gray-400">Loading…</p>}
           {weeks && benches.length === 0 && <p className="text-sm text-gray-500">No weeks uploaded yet. The benchmarks appear once TA 100 hours and stems are uploaded in Labour Efficiency.</p>}
@@ -142,7 +140,7 @@ export default function LabourBenchmarks() {
           )}
           <p className="text-xs text-gray-500">Worked out from the weeks uploaded in Labour Efficiency, using total stems (dumped included) unless stated; they update as weeks are added. A year&apos;s figures only count weeks with TA 100 hours.</p>
         </div>
-      </div>
+      </PolicySection>
     </div>
   );
 }

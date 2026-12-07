@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Shield, Calendar, Users, Clock, AlertTriangle, Plane, Timer } from 'lucide-react';
+import { Shield, Calendar, Users, Clock, AlertTriangle, Plane, Timer, ChevronDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LabourBenchmarks from './LabourBenchmarks';
+import PolicySection from './PolicySection';
 
 const BLOCKS = [
   { name:'Block 1',  dates:'Nov 15 – Jan 25', type:'approved', notes:'Covers the Winter Holidays' },
@@ -25,24 +26,15 @@ const DEPT_CAPS = [
   { dept:'Office', cap:'Max 2' }, { dept:'Water Bucket Station', cap:'Max 1' }, { dept:'Shipping', cap:'Max 1' }, { dept:'Maintenance', cap:'Max 2' }, { dept:'Integrated Pest Management', cap:'Max 1' },
 ];
 
-function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
-  return (
-    <div className='card overflow-x-auto'>
-      <div className='px-5 py-4 border-b border-gray-100 flex items-center gap-2'>
-        <div className='text-brand-600'>{icon}</div>
-        <h2 className='font-semibold text-gray-800 text-lg'>{title}</h2>
-      </div>
-      <div className='px-5 py-4'>{children}</div>
-    </div>
-  );
-}
+const Section = PolicySection;
 
 /** `embedded`: shown inside the Policy Rules card on My Dashboard (no page heading or padding).
  *  The main administrator also gets a Labour Efficiency card next to the Leave of Absence & Vacation rules. */
 export default function PolicyReference({ onApplyLoan, embedded = false }: { onApplyLoan?: () => void; embedded?: boolean }) {
   const { user } = useAuth();
   const showLabour = !!user?.primary;
-  const [card, setCard] = useState<'leave' | 'labour'>('leave');
+  // Each card folds open and closed; nothing is open until a card is chosen.
+  const [card, setCard] = useState<'leave' | 'labour' | null>(null);
   const cards = [
     { id: 'leave' as const, title: 'Leave of Absence & Vacation Rules', sub: 'Blocks, eligibility, documents, coverage limits and approval', Icon: Plane, tone: 'bg-emerald-100 text-emerald-700' },
     { id: 'labour' as const, title: 'Labour Efficiency', sub: 'How efficiency is measured, overtime and fatigue limits, benchmarks', Icon: Timer, tone: 'bg-lime-100 text-lime-700' },
@@ -54,16 +46,18 @@ export default function PolicyReference({ onApplyLoan, embedded = false }: { onA
       {showLabour && (
         <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
           {cards.map(c => (
-            <button key={c.id} type='button' onClick={() => setCard(c.id)} aria-pressed={card === c.id}
+            <button key={c.id} type='button' onClick={() => setCard(cur => (cur === c.id ? null : c.id))} aria-expanded={card === c.id}
               className={`card p-4 text-left flex items-start gap-3 transition-all hover:shadow-md ${card === c.id ? 'ring-2 ring-brand-500 bg-brand-50/40' : 'hover:border-brand-300'}`}>
               <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${c.tone}`}><c.Icon size={20} /></span>
-              <span><span className='block font-bold text-gray-900'>{c.title}</span><span className='block text-xs text-gray-500 mt-0.5'>{c.sub}</span></span>
+              <span className='flex-1'><span className='block font-bold text-gray-900'>{c.title}</span><span className='block text-xs text-gray-500 mt-0.5'>{c.sub}</span></span>
+              <ChevronDown size={18} className={`text-gray-400 shrink-0 mt-1 transition-transform ${card === c.id ? 'rotate-180' : ''}`} />
             </button>
           ))}
         </div>
       )}
 
-      {showLabour && card === 'labour' ? <LabourBenchmarks /> : <>
+      {showLabour && card === null ? <p className='text-sm text-gray-400'>Choose a card to open its rules.</p>
+        : showLabour && card === 'labour' ? <LabourBenchmarks /> : <>
       {showLabour && <h2 className='text-xl font-bold text-gray-900 flex items-center gap-2'><Plane size={18} className='text-emerald-600' /> Leave of Absence &amp; Vacation Rules</h2>}
 
       <Section icon={<Calendar size={16} />} title='Annual Leave Scheduling Blocks'>
