@@ -59,6 +59,10 @@ export interface ForecastSettings {
   absence: number; coreCrew: number | null; productivityGain: number;
   /** Leave recorded in the app taken off the core crew each week: approved only, approved and pending, or none. */
   leave: 'approved' | 'all' | 'none';
+  /** 'sheet' = 3-year average stems ÷ baseline stems per hour (the Manpower Forecast sheet); 'model' = the model-year labour model. */
+  method: 'sheet' | 'model';
+  /** Stems per labour hour used by the sheet method; null = calculated from the latest year. */
+  baselineRate: number | null;
 }
 export interface ForecastLeaveWeek {
   week: number; approved: number; pending: number;  // person-weeks away (a full week = 1)
@@ -66,6 +70,8 @@ export interface ForecastLeaveWeek {
 }
 export interface ForecastData {
   year: number; settings: ForecastSettings; saved: boolean; rosterActive: number; leave: ForecastLeaveWeek[];
+  /** Average employees who worked each week, per department, in the latest year with hours (the department mix). */
+  mix: { year: number; weeks: number; departments: { department: string; avg: number }[] } | null;
   plan: { week: number; expectedStems: number; updatedAt: string; updatedBy: string | null }[];
 }
 

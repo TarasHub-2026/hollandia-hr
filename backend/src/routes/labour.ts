@@ -389,22 +389,27 @@ router.delete('/code-map/:code', (req: Request, res: Response) => {
 // to harvest each week and the forecast settings, so everyone opening the forecast sees the same plan.
 
 const FORECAST_KEY = (year: number) => `labour_forecast_settings_${year}`;
-const FORECAST_DEFAULTS = { baseYear: 2025, growth: 0, model: 'efficient', hoursPerWorker: 40, useOvertime: true, absence: 0, coreCrew: null as number | null, productivityGain: 0, leave: 'approved' };
+// Defaults are the Manpower Forecast sheet's: 5% growth, 50 hours per worker a week (overtime already included in them).
+const FORECAST_DEFAULTS = { baseYear: 2025, growth: 0.05, model: 'efficient', hoursPerWorker: 50, useOvertime: false, absence: 0, coreCrew: null as number | null, productivityGain: 0, leave: 'approved',
+  method: 'sheet', baselineRate: null as number | null };
 type ForecastSettings = typeof FORECAST_DEFAULTS;
 const cleanSettings = (v: Record<string, unknown> | null | undefined): ForecastSettings => {
   const s = v || {};
+  const D = FORECAST_DEFAULTS;
   const n = (x: unknown, min: number, max: number, d: number) => { const k = Number(x); return Number.isFinite(k) && k >= min && k <= max ? k : d; };
   return {
-    baseYear: Math.round(n(s.baseYear, 2000, 2100, FORECAST_DEFAULTS.baseYear)),
-    growth: n(s.growth, -0.9, 5, 0),
+    baseYear: Math.round(n(s.baseYear, 2000, 2100, D.baseYear)),
+    growth: n(s.growth, -0.9, 5, D.growth),
     model: s.model === 'typical' ? 'typical' : 'efficient',
-    hoursPerWorker: n(s.hoursPerWorker, 10, 80, 40),
-    useOvertime: s.useOvertime !== false,
+    hoursPerWorker: n(s.hoursPerWorker, 10, 80, D.hoursPerWorker),
+    useOvertime: s.useOvertime === undefined ? D.useOvertime : s.useOvertime !== false,
     absence: n(s.absence, 0, 0.5, 0),
     coreCrew: s.coreCrew == null || s.coreCrew === '' ? null : Math.round(n(s.coreCrew, 0, 5000, 0)),
     productivityGain: n(s.productivityGain, -0.5, 0.5, 0),
     // Leave recorded in the app taken off the core crew: approved only, approved and pending, or not at all.
     leave: s.leave === 'all' || s.leave === 'none' ? s.leave : 'approved',
+    method: s.method === 'model' ? 'model' : 'sheet',
+    baselineRate: s.baselineRate == null || s.baselineRate === '' ? null : (n(s.baselineRate, 1, 5000, 0) || null),
   };
 };
 
@@ -415,10 +420,28 @@ router.get('/forecast', (req: Request, res: Response) => {
   const row = db.prepare(`SELECT value FROM app_settings WHERE key = ?`).get(FORECAST_KEY(year)) as { value: string } | undefined;
   let saved: Record<string, unknown> | null = null;
   try { saved = row ? JSON.parse(row.value) : null; } catch { saved = null; }
+  // Parameters saved before the sheet method existed keep working the way they were saved.
+  if (saved && saved.method === undefined) saved.method = 'model';
   const plan = db.prepare(`SELECT week, expected_stems AS expectedStems, updated_at AS updatedAt, updated_by_name AS updatedBy FROM labour_forecast WHERE year = ? ORDER BY week`).all(year);
   const roster = rosterIndex().all.filter(e => e.active);
-  res.json({ year, settings: cleanSettings(saved), saved: !!row, plan, rosterActive: roster.length, leave: leaveByWeek(year, roster) });
+  res.json({ year, settings: cleanSettings(saved), saved: !!row, plan, rosterActive: roster.length, leave: leaveByWeek(year, roster), mix: departmentMix() });
 });
+
+/**
+ * Department mix: the average number of employees who worked each week, per department (roster departments), in the
+ * latest year with at least 4 weeks of TA 100 hours. The forecast splits each week's headcount in these proportions.
+ */
+function departmentMix() {
+  const last = db.prepare(`SELECT year FROM labour_hours GROUP BY year HAVING COUNT(DISTINCT week) >= 4 ORDER BY year DESC LIMIT 1`).get() as { year: number } | undefined;
+  if (!last) return null;
+  const roster = rosterIndex().byCode;
+  const rows = db.prepare(`SELECT week, employee_code AS code, department FROM labour_hours WHERE year = ? AND regular + overtime > 0`).all(last.year) as { week: number; code: string; department: string }[];
+  const weeks = (db.prepare(`SELECT COUNT(DISTINCT week) AS n FROM labour_hours WHERE year = ?`).get(last.year) as { n: number }).n;
+  const count = new Map<string, number>();
+  for (const r of rows) { const d = roster.get(r.code)?.department || r.department || 'Unassigned'; count.set(d, (count.get(d) || 0) + 1); }
+  const departments = [...count].map(([department, c]) => ({ department, avg: r2(c / Math.max(1, weeks)) })).sort((a, b) => b.avg - a.avg || a.department.localeCompare(b.department));
+  return { year: last.year, weeks, departments };
+}
 
 /** Leave recorded in the app (approved and pending requests of active roster employees) for each ISO week of a year. */
 function leaveByWeek(year: number, roster: RosterEntry[]) {
@@ -436,7 +459,7 @@ router.put('/forecast/settings', (req: Request, res: Response) => {
   const s = cleanSettings(req.body?.settings);
   db.prepare(`INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)`).run(FORECAST_KEY(year), JSON.stringify(s));
   logAudit(req, 'LABOUR_FORECAST_SAVE', { targetType: 'labour', targetName: `${year} manpower forecast`,
-    details: `Settings: model year ${s.baseYear}, ${s.model}, stems ${s.growth >= 0 ? '+' : ''}${Math.round(s.growth * 1000) / 10}%, ${s.hoursPerWorker} h/worker${s.coreCrew != null ? `, core crew ${s.coreCrew}` : ''}` });
+    details: `Settings: ${s.method === 'sheet' ? '3-year sheet method' : `model year ${s.baseYear}, ${s.model}`}, stems ${s.growth >= 0 ? '+' : ''}${Math.round(s.growth * 1000) / 10}%, ${s.hoursPerWorker} h/worker${s.baselineRate ? `, baseline ${s.baselineRate} stems/h` : ''}${s.coreCrew != null ? `, core crew ${s.coreCrew}` : ''}, leave: ${s.leave}` });
   res.json({ settings: s });
 });
 
