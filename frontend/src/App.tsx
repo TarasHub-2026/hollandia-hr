@@ -77,7 +77,7 @@ function MainApp() {
   // An administrator with limited access who lands on a screen they cannot open goes back to the dashboard.
   useEffect(() => {
     if (!isAdmin) return;
-    if (!tabAllowed(tab, can, canAccessLabour(user))) setTab('dashboard');
+    if (!tabAllowed(tab, can, { isMain: !!user?.primary, allowLabour: canAccessLabour(user) })) setTab('dashboard');
   }, [tab, isAdmin, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

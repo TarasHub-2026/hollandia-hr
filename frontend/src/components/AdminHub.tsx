@@ -44,7 +44,7 @@ export const useAdminCounts = () => useContext(CountsContext);
 
 type IconType = typeof Users;
 interface Part { tab: Tab; title: string; desc: string; Icon: IconType; tone: string; badge?: (c: AdminCounts) => number }
-interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string; mainOnly?: boolean }
+interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string; mainOnly?: boolean; labourOnly?: boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -105,12 +105,13 @@ export const AREAS: Area[] = [
   {
     tab: 'labour', title: 'Labour Efficiency', desc: 'Stems per labour hour and the overtime and fatigue audit.', Icon: Timer, tone: 'bg-lime-100 text-lime-700',
     status: () => 'Stems per hour, overtime and fatigue',
-    mainOnly: true, // only the main administrator account (HR Administrator)
+    labourOnly: true, // main administrator + approved leadership emails
   },
   {
     tab: 'admin', title: 'Admin Access', desc: 'Administrator access, the HR eligibility check, the audit log and data backups.', Icon: ShieldCheck, tone: 'bg-red-100 text-red-700',
     badge: c => c.adminRequests,
     status: c => c.adminRequests ? `${plural(c.adminRequests, 'access request')} waiting` : 'Access, eligibility check, audit log and backups',
+    mainOnly: true, // only the built-in HR Administrator main account
     parts: [
       { tab: 'admin-access', title: 'Administrator Access', desc: 'Approve access requests and set permissions', Icon: UserCog, tone: 'bg-red-100 text-red-700', badge: c => c.adminRequests },
       { tab: 'new-request', title: 'HR Eligibility Check', desc: 'Check a leave request against the policy', Icon: CalendarCheck, tone: 'bg-blue-100 text-blue-700' },
@@ -134,10 +135,13 @@ export function canAccessLabour(u: { role?: string; primary?: boolean; labourAcc
 }
 
 /** Whether an administrator may open a screen; a card with parts is shown when at least one part is. */
-export function tabAllowed(tab: Tab, can: Can, allowLabour = false): boolean {
+export function tabAllowed(tab: Tab, can: Can, opts: { isMain?: boolean; allowLabour?: boolean } = {}): boolean {
   const area = AREAS.find(a => a.tab === tab);
-  if (area?.mainOnly && !allowLabour) return false;
-  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, allowLabour));
+  const parentTab = HUB_OF[tab];
+  const parentArea = parentTab ? AREAS.find(a => a.tab === parentTab) : undefined;
+  if ((area?.mainOnly || parentArea?.mainOnly) && !opts.isMain) return false;
+  if ((area?.labourOnly || parentArea?.labourOnly) && !opts.allowLabour) return false;
+  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, opts));
   const need = TAB_AREA[tab];
   return !need || can(need.area, need.level);
 }
@@ -151,7 +155,7 @@ export function AdminHome({ onGo }: { onGo: (t: Tab) => void }) {
   const { user, can } = useAuth();
   const counts = useAdminCounts();
   if (!user) return null;
-  const areas = AREAS.filter(a => tabAllowed(a.tab, can, canAccessLabour(user)));
+  const areas = AREAS.filter(a => tabAllowed(a.tab, can, { isMain: !!user.primary, allowLabour: canAccessLabour(user) }));
   return (
     <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6">
       <div className="card p-5 md:p-7 bg-gradient-to-r from-brand-800 to-brand-900 text-white shadow-lg">
@@ -190,7 +194,7 @@ export function HubPage({ hub, active, onGo, header, children }: {
   useEffect(() => { if (active) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [active]);
   const area = AREAS.find(a => a.tab === hub);
   if (!area) return null;
-  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, canAccessLabour(user)));
+  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, { isMain: !!user?.primary, allowLabour: canAccessLabour(user) }));
 
   return (
     <div>

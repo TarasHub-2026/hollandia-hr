@@ -38,7 +38,7 @@ const ADMIN_NAV: { id: Tab; label: string; icon: React.ReactNode }[] = [
 
 export default function Layout({ activeTab, onTabChange, children }: LayoutProps) {
   const { user, isAdmin, can, logout } = useAuth();
-  const navItems = isAdmin ? ADMIN_NAV.filter(i => tabAllowed(i.id, can, canAccessLabour(user))) : EMPLOYEE_NAV;
+  const navItems = isAdmin ? ADMIN_NAV.filter(i => tabAllowed(i.id, can, { isMain: !!user?.primary, allowLabour: canAccessLabour(user) })) : EMPLOYEE_NAV;
   // An administrator with limited access sees what that means, so a disabled action is never a surprise.
   const limited = isAdmin && ACCESS_AREAS.some(a => !can(a.id, 'edit'));
   const viewOnly = ACCESS_AREAS.filter(a => can(a.id, 'view') && !can(a.id, 'edit')).map(a => a.label);

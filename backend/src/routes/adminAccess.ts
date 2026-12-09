@@ -61,8 +61,9 @@ export function registerAdmin(req: Request, res: Response) {
   res.status(201).json({ message: 'Your request was sent. You can sign in once an administrator approves it.' });
 }
 
-// GET /api/auth/admin-access  (admin)
-export function listAdminAccess(_req: Request, res: Response) {
+// GET /api/auth/admin-access  (main built-in HR Administrator only)
+export function listAdminAccess(req: Request, res: Response) {
+  if (getAuth(req)?.id !== PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'Admin Access is only available to the built-in HR Administrator account.' });
   const requests = db.prepare(`SELECT * FROM admin_requests ORDER BY (status = 'PENDING') DESC, created_at DESC LIMIT 100`).all() as AdminReq[];
   const admins = db.prepare(`SELECT id, name, username, email, created_at, admin_permissions FROM employees WHERE role = 'ADMIN' ORDER BY (id = ?) DESC, created_at ASC`).all(PRIMARY_ADMIN_ID) as
     { id: string; name: string; username: string | null; email: string | null; created_at: string; admin_permissions: string | null }[];
@@ -72,8 +73,9 @@ export function listAdminAccess(_req: Request, res: Response) {
   });
 }
 
-// PUT /api/auth/admin-access/:id  { status: 'APPROVED'|'DENIED', note }  (admin)
+// PUT /api/auth/admin-access/:id  { status: 'APPROVED'|'DENIED', note }  (main built-in HR Administrator only)
 export function decideAdminRequest(req: Request, res: Response) {
+  if (getAuth(req)?.id !== PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'Admin Access is only available to the built-in HR Administrator account.' });
   const { status, note } = req.body as { status?: string; note?: unknown };
   if (status !== 'APPROVED' && status !== 'DENIED') return res.status(400).json({ error: "status must be 'APPROVED' or 'DENIED'" });
   const r = db.prepare(`SELECT * FROM admin_requests WHERE id = ?`).get(req.params.id as string) as AdminReq | undefined;
@@ -98,10 +100,11 @@ export function decideAdminRequest(req: Request, res: Response) {
   res.json(publicReq(db.prepare(`SELECT * FROM admin_requests WHERE id = ?`).get(r.id) as AdminReq));
 }
 
-// DELETE /api/auth/admin-access/admins/:id  (admin; cannot remove the main account or yourself)
+// DELETE /api/auth/admin-access/admins/:id  (main built-in HR Administrator only)
 export function removeAdmin(req: Request, res: Response) {
   const id = req.params.id as string;
   const me = getAuth(req)!;
+  if (me.id !== PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'Admin Access is only available to the built-in HR Administrator account.' });
   if (id === PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'The main administrator account cannot be removed.' });
   if (id === me.id) return res.status(403).json({ error: 'You cannot remove your own administrator access.' });
   const row = db.prepare(`SELECT id, name, username FROM employees WHERE id = ? AND role = 'ADMIN'`).get(id) as { id: string; name: string; username: string | null } | undefined;
@@ -115,6 +118,7 @@ export function removeAdmin(req: Request, res: Response) {
 export function setAdminPermissions(req: Request, res: Response) {
   const id = req.params.id as string;
   const me = getAuth(req)!;
+  if (me.id !== PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'Admin Access is only available to the built-in HR Administrator account.' });
   if (id === PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'The main administrator account always has full access.' });
   if (id === me.id) return res.status(403).json({ error: 'You cannot change your own access.' });
   const row = db.prepare(`SELECT id, name, username, admin_permissions FROM employees WHERE id = ? AND role = 'ADMIN'`).get(id) as { id: string; name: string; username: string | null; admin_permissions: string | null } | undefined;
