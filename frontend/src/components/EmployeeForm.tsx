@@ -23,6 +23,8 @@ export default function EmployeeForm({ employee, onClose, onSaved }: Props) {
     nationality:       employee?.nationality ?? '',
     passportNumber:    employee?.passportNumber ?? '',
     lmiaNumber:        employee?.lmiaNumber ?? '',
+    lmiaExpiry:        day(employee?.lmiaExpiry),
+    contractExpiry:    day(employee?.contractExpiry),
     cowanCertNumber:   employee?.cowanCertNumber ?? '',
     cowanCertExpiry:   day(employee?.cowanCertExpiry),
   visaExpiry:        day(employee?.visaExpiry),
@@ -43,7 +45,7 @@ export default function EmployeeForm({ employee, onClose, onSaved }: Props) {
     setSaving(true);
     try {
       const payload = { ...form, employeeNumber: form.salaried && !employee ? '' : form.employeeNumber, passportExpiry: isTfw ? form.passportExpiry : '', workPermitExpiry: isTfw ? form.workPermitExpiry : '',
-        passportNumber: isTfw ? form.passportNumber : '', lmiaNumber: isTfw ? form.lmiaNumber : '',
+        passportNumber: isTfw ? form.passportNumber : '', lmiaNumber: isTfw ? form.lmiaNumber : '', lmiaExpiry: isTfw ? form.lmiaExpiry : '',
         cowanCertNumber: isTfw ? form.cowanCertNumber : '', cowanCertExpiry: isTfw ? form.cowanCertExpiry : '', visaExpiry: isTfw ? form.visaExpiry : '' };
       const saved = employee ? await employeesApi.update(employee.id, payload) : await employeesApi.create(payload);
       onSaved(saved);
@@ -92,13 +94,16 @@ export default function EmployeeForm({ employee, onClose, onSaved }: Props) {
               </select></div>
             <div><label className='form-label'>Hire Date *</label><input className='form-input' type='date' value={form.hireDate} onChange={e => set('hireDate', e.target.value)} required /></div>
           </div>
-          <div>
-            <label className='form-label'>Immigration Status</label>
-            <select className='form-select' value={form.immigrationStatus} onChange={e => set('immigrationStatus', e.target.value)}>
-              <option value=''>Not set (employee chooses at sign-up)</option>
-              <option value='TFW'>TFW</option>
-              <option value='NON_TFW'>Non-TFW</option>
-            </select>
+          <div className='grid grid-cols-2 gap-3'>
+            <div>
+              <label className='form-label'>Immigration Status</label>
+              <select className='form-select' value={form.immigrationStatus} onChange={e => set('immigrationStatus', e.target.value)}>
+                <option value=''>Not set (employee chooses at sign-up)</option>
+                <option value='TFW'>TFW</option>
+                <option value='NON_TFW'>Non-TFW</option>
+              </select>
+            </div>
+            <div><label className='form-label'>Employment Contract Expiry</label><input className='form-input' type='date' value={form.contractExpiry} onChange={e => set('contractExpiry', e.target.value)} /></div>
           </div>
           {isTfw && (
             <div className='grid grid-cols-2 gap-3'>
@@ -106,6 +111,7 @@ export default function EmployeeForm({ employee, onClose, onSaved }: Props) {
               <div><label className='form-label'>Passport Expiry</label><input className='form-input' type='date' value={form.passportExpiry} onChange={e => set('passportExpiry', e.target.value)} /></div>
               <div><label className='form-label'>Work Permit Expiry</label><input className='form-input' type='date' value={form.workPermitExpiry} onChange={e => set('workPermitExpiry', e.target.value)} /></div>
               <div><label className='form-label'>LMIA Number</label><input className='form-input' value={form.lmiaNumber} onChange={e => set('lmiaNumber', e.target.value)} /></div>
+              <div><label className='form-label'>LMIA Expiry Date</label><input className='form-input' type='date' value={form.lmiaExpiry} onChange={e => set('lmiaExpiry', e.target.value)} /></div>
             </div>
           )}
           <div className='grid grid-cols-2 gap-3'>

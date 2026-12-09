@@ -151,7 +151,8 @@ export function runMigrations(): void {
     ['immigration_status', 'TEXT'],
     ['passport_expiry', 'TEXT'],
     ['work_permit_expiry', 'TEXT'],
-    ['nationality', 'TEXT'], ['passport_number', 'TEXT'], ['lmia_number', 'TEXT'],
+    ['nationality', 'TEXT'], ['passport_number', 'TEXT'], ['lmia_number', 'TEXT'], ['lmia_expiry', 'TEXT'],
+    ['contract_expiry', 'TEXT'],
     ['cowan_cert_number', 'TEXT'], ['cowan_cert_expiry', 'TEXT'], ['visa_expiry', 'TEXT'],
     ['dept_pending', 'INTEGER DEFAULT 0'],
     ['must_change_pin', 'INTEGER DEFAULT 0'], ['temp_pin_expires', 'TEXT'],
@@ -585,6 +586,40 @@ export function runMigrations(): void {
     db.exec(`ALTER TABLE employees ADD COLUMN photo TEXT`);
     console.log('[DB] Added photo column to employees.');
   }
+
+  // Document Expiry Monitor: additional documents per employee (SIN, driver's licence, forklift/pesticide/first-aid certs, etc.),
+  // renewal status tracking for core and custom documents, and deduplicated reminder logs (weekly HR digest + employee reminders).
+  db.exec(`CREATE TABLE IF NOT EXISTS employee_documents (
+    id          TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    doc_type    TEXT NOT NULL,
+    doc_number  TEXT,
+    expiry_date TEXT,
+    notes       TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_emp_docs_emp ON employee_documents(employee_id)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS document_renewals (
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    doc_key     TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'VALID',
+    reference   TEXT,
+    notes       TEXT,
+    updated_at  TEXT NOT NULL,
+    updated_by  TEXT,
+    PRIMARY KEY (employee_id, doc_key)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS document_reminders_sent (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    employee_id TEXT,
+    doc_key     TEXT,
+    expiry_date TEXT,
+    stage       TEXT NOT NULL,
+    sent_at     TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_doc_rem_lookup ON document_reminders_sent(kind, employee_id, doc_key, expiry_date, stage)`);
 
   // Seed default HR Administrator account if none exists
   const adminUser = db.prepare(`SELECT * FROM employees WHERE role = 'ADMIN'`).get();

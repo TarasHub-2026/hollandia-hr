@@ -63,7 +63,7 @@ export const isFull = (p: Permissions) => AREAS.every(a => p[a] === 'edit');
 export function areaOf(path: string): Area | null {
   const p = path.split('?')[0].toLowerCase();
   if (p.startsWith('/leave-requests') || p.startsWith('/paid-sick')) return 'leave';
-  if (p.startsWith('/employees')) return 'employees';
+  if (p.startsWith('/employees') || (p.startsWith('/documents') && !p.startsWith('/documents/my'))) return 'employees';
   if (p.startsWith('/loans')) return 'loans';
   if (p.startsWith('/vacation-pay')) return 'vacationPay';
   if (p.startsWith('/comms')) return 'messages';

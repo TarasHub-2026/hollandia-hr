@@ -12,11 +12,13 @@ import paidSickRouter      from './routes/paidSick';
 import loansRouter         from './routes/loans';
 import vacationPayRouter   from './routes/vacationPay';
 import labourRouter        from './routes/labour';
+import documentsRouter     from './routes/documents';
 import commsRouter         from './routes/comms';
 import { secureStoredPins } from './middleware/security';
 import { enforceAdminPermissions } from './services/adminPermissions';
 import { startLeaveStartReminders } from './services/leaveStartReminders';
 import { startGreetings } from './services/greetings';
+import { startDocumentReminders } from './services/documentReminders';
 
 const app  = express();
 const PORT = process.env.PORT || 3001;
@@ -74,6 +76,7 @@ app.use('/api/loans',              loansRouter);
 app.use('/api/vacation-pay',       vacationPayRouter);
 app.use('/api/comms',              commsRouter);
 app.use('/api/labour',             labourRouter);
+app.use('/api/documents',          documentsRouter);
 
 // ── 404 handler ───────────────────────────────────────────────────────────────
 app.use((_req, res) => {
@@ -88,3 +91,4 @@ app.listen(PORT, () => {
 });
 startLeaveStartReminders();
 startGreetings();
+startDocumentReminders();

@@ -52,6 +52,8 @@ export interface AuthUser {
   /** Profile picture as a small JPEG data URL. */
   photo?: string;
   visaExpiry?: string;
+  lmiaExpiry?: string;
+  contractExpiry?: string;
   cowanCertNumber?: string;
   cowanCertExpiry?: string;
   mustChangePin?: boolean;

@@ -26,6 +26,8 @@ function mapAuthUser(row: Record<string, unknown>): AuthUser {
     immigrationStatus: (row.immigration_status as any) || undefined,
     passportExpiry:    (row.passport_expiry as string) || undefined,
     workPermitExpiry:  (row.work_permit_expiry as string) || undefined,
+    lmiaExpiry:        (row.lmia_expiry as string) || undefined,
+    contractExpiry:    (row.contract_expiry as string) || undefined,
     cowanCertExpiry:   (row.cowan_cert_expiry as string) || undefined,
     cowanCertNumber:   (row.cowan_cert_number as string) || undefined,
     visaExpiry:        (row.visa_expiry as string) || undefined,

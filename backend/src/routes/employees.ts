@@ -29,6 +29,8 @@ function mapRow(e: Record<string, unknown>) {
     nationality:       e.nationality ?? undefined,
     passportNumber:    e.passport_number ?? undefined,
     lmiaNumber:        e.lmia_number ?? undefined,
+    lmiaExpiry:        e.lmia_expiry ?? undefined,
+    contractExpiry:    e.contract_expiry ?? undefined,
     cowanCertNumber:   e.cowan_cert_number ?? undefined,
     cowanCertExpiry:   e.cowan_cert_expiry ?? undefined,
   visaExpiry:        e.visa_expiry ?? undefined,
@@ -107,6 +109,7 @@ interface Clean {
   department: Department; immigrationStatus: '' | 'TFW' | 'NON_TFW'; passportExpiry: string | null;
   workPermitExpiry: string | null; loanOriginal: number; loanRemaining: number; active: boolean;
   nationality: string | null; passportNumber: string | null; lmiaNumber: string | null;
+  lmiaExpiry: string | null; contractExpiry: string | null;
   cowanCertNumber: string | null; cowanCertExpiry: string | null; visaExpiry: string | null;
   /** undefined = not provided (keep what is stored); null = cleared. */
   dateOfBirth?: string | null;
@@ -151,6 +154,10 @@ function cleanInput(b: Record<string, unknown>, opts: { lenient?: boolean; defau
   if (tfw && str(b.cowanCertExpiry) && !cowanExp) return { ok: false, error: 'Invalid Cowan certificate expiry date' };
   const visaExp = tfw && str(b.visaExpiry) ? normalizeDate(b.visaExpiry) : null;
   if (tfw && str(b.visaExpiry) && !visaExp) return { ok: false, error: 'Invalid visa expiry date' };
+  const lmiaExp = tfw && str(b.lmiaExpiry) ? normalizeDate(b.lmiaExpiry) : null;
+  if (tfw && str(b.lmiaExpiry) && !lmiaExp) return { ok: false, error: 'Invalid LMIA expiry date' };
+  const contractExp = str(b.contractExpiry) ? normalizeDate(b.contractExpiry) : null;
+  if (str(b.contractExpiry) && !contractExp) return { ok: false, error: 'Invalid employment contract expiry date' };
   const clip = (v: unknown, n = 100) => { const s = str(v).slice(0, n); return s || null; };
   const active = normalizeActive(b.active);
   if (active === null) return { ok: false, error: 'Active must be yes or no' };
@@ -172,7 +179,7 @@ function cleanInput(b: Record<string, unknown>, opts: { lenient?: boolean; defau
       immigrationStatus: imm, passportExpiry: imm === 'TFW' ? passport : null, workPermitExpiry: imm === 'TFW' ? permit : null,
       loanOriginal: lo, loanRemaining: lr, active,
       nationality: clip(b.nationality), passportNumber: imm === 'TFW' ? clip(b.passportNumber) : null,
-      lmiaNumber: imm === 'TFW' ? clip(b.lmiaNumber) : null,
+      lmiaNumber: imm === 'TFW' ? clip(b.lmiaNumber) : null, lmiaExpiry: lmiaExp, contractExpiry: contractExp,
       cowanCertNumber: tfw ? clip(b.cowanCertNumber) : null, cowanCertExpiry: cowanExp, visaExpiry: visaExp, dateOfBirth,
     },
   };
@@ -199,12 +206,12 @@ function insertEmployee(d: Clean): string {
   db.prepare(`
     INSERT INTO employees (id, name, first_name, last_name, employee_number, email, department, hire_date,
       immigration_status, passport_expiry, work_permit_expiry, loan_original, loan_remaining,
-      nationality, passport_number, lmia_number, cowan_cert_number, cowan_cert_expiry, visa_expiry,
+      nationality, passport_number, lmia_number, lmia_expiry, contract_expiry, cowan_cert_number, cowan_cert_expiry, visa_expiry,
       pin, role, active, registered, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMPLOYEE', ?, 0, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EMPLOYEE', ?, 0, ?, ?)
   `).run(id, `${d.firstName} ${d.lastName}`, d.firstName, d.lastName, d.employeeNumber, d.email, d.department, d.hireDate,
     d.immigrationStatus || null, d.passportExpiry, d.workPermitExpiry, d.loanOriginal, d.loanRemaining,
-    d.nationality, d.passportNumber, d.lmiaNumber, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry,
+    d.nationality, d.passportNumber, d.lmiaNumber, d.lmiaExpiry, d.contractExpiry, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry,
     hashPin(crypto.randomBytes(12).toString('hex')), d.active ? 1 : 0, now, now);
   if (d.deptBlank) db.prepare(`UPDATE employees SET dept_pending = 1 WHERE id = ?`).run(id);
   if (d.dateOfBirth) db.prepare(`UPDATE employees SET date_of_birth = ? WHERE id = ?`).run(d.dateOfBirth, id);
@@ -307,16 +314,16 @@ router.post('/import', (req: Request, res: Response) => {
       if (p.action === 'create') { insertEmployee(d); continue; }
       // Blank email keeps the stored one; a blank department keeps the stored one (only new rows use the default).
       const sets = `name=?, first_name=?, last_name=?, email=COALESCE(?, email), department=${d.deptBlank ? 'department' : '?'}, dept_pending=${d.deptBlank ? 'dept_pending' : '0'}, hire_date=?, loan_original=?, loan_remaining=?, active=?, updated_at=?,
-        nationality=COALESCE(?, nationality), cowan_cert_number=COALESCE(?, cowan_cert_number), cowan_cert_expiry=COALESCE(?, cowan_cert_expiry), visa_expiry=COALESCE(?, visa_expiry)`;
+        nationality=COALESCE(?, nationality), contract_expiry=COALESCE(?, contract_expiry), cowan_cert_number=COALESCE(?, cowan_cert_number), cowan_cert_expiry=COALESCE(?, cowan_cert_expiry), visa_expiry=COALESCE(?, visa_expiry)`;
       const vals: unknown[] = [`${d.firstName} ${d.lastName}`, d.firstName, d.lastName, d.email, ...(d.deptBlank ? [] : [d.department]), d.hireDate,
         d.loanOriginal, d.loanRemaining, d.active ? 1 : 0, new Date().toISOString(),
-        d.nationality, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry];
+        d.nationality, d.contractExpiry, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry];
       if (p.keepImmigration) {
         db.prepare(`UPDATE employees SET ${sets} WHERE id=?`).run(...vals, p.id);
       } else {
         db.prepare(`UPDATE employees SET ${sets}, immigration_status=?, passport_expiry=?, work_permit_expiry=?,
-          passport_number=COALESCE(?, passport_number), lmia_number=COALESCE(?, lmia_number) WHERE id=?`)
-          .run(...vals, d.immigrationStatus || null, d.passportExpiry, d.workPermitExpiry, d.passportNumber, d.lmiaNumber, p.id);
+          passport_number=COALESCE(?, passport_number), lmia_number=COALESCE(?, lmia_number), lmia_expiry=COALESCE(?, lmia_expiry) WHERE id=?`)
+          .run(...vals, d.immigrationStatus || null, d.passportExpiry, d.workPermitExpiry, d.passportNumber, d.lmiaNumber, d.lmiaExpiry, p.id);
       }
     }
   });
@@ -443,12 +450,12 @@ router.put('/:id', (req: Request, res: Response) => {
   db.prepare(`
     UPDATE employees SET name=?, first_name=?, last_name=?, employee_number=?, email=?, department=?, hire_date=?,
       immigration_status=?, passport_expiry=?, work_permit_expiry=?, loan_original=?, loan_remaining=?, active=?, updated_at=?,
-      nationality=?, passport_number=?, lmia_number=?, cowan_cert_number=?, cowan_cert_expiry=?, visa_expiry=?, date_of_birth=?, dept_pending=0
+      nationality=?, passport_number=?, lmia_number=?, lmia_expiry=?, contract_expiry=?, cowan_cert_number=?, cowan_cert_expiry=?, visa_expiry=?, date_of_birth=?, dept_pending=0
     WHERE id=?
   `).run(`${d.firstName} ${d.lastName}`, d.firstName, d.lastName, d.employeeNumber, d.email, d.department, d.hireDate,
     d.immigrationStatus || null, d.passportExpiry, d.workPermitExpiry, d.loanOriginal, d.loanRemaining,
     d.active ? 1 : 0, new Date().toISOString(),
-    d.nationality, d.passportNumber, d.lmiaNumber, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry, d.dateOfBirth === undefined ? (existing.date_of_birth ?? null) : d.dateOfBirth, id);
+    d.nationality, d.passportNumber, d.lmiaNumber, d.lmiaExpiry, d.contractExpiry, d.cowanCertNumber, d.cowanCertExpiry, d.visaExpiry, d.dateOfBirth === undefined ? (existing.date_of_birth ?? null) : d.dateOfBirth, id);
 
   logAudit(req, 'EMPLOYEE_UPDATE', { targetType: 'employee', targetId: id, targetName: `${d.firstName} ${d.lastName}` });
   res.json(mapRow(db.prepare(`SELECT * FROM employees WHERE id = ?`).get(id) as Row));

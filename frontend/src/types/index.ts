@@ -34,7 +34,7 @@ export interface Employee {
   passportExpiry?: string;
   workPermitExpiry?: string;
   deptPending?: boolean;
-  nationality?: string; passportNumber?: string; lmiaNumber?: string;
+  nationality?: string; passportNumber?: string; lmiaNumber?: string; lmiaExpiry?: string; contractExpiry?: string;
   cowanCertNumber?: string; cowanCertExpiry?: string; visaExpiry?: string;
   active?: boolean;
   registered?: boolean;
@@ -58,6 +58,8 @@ export interface ProfileInput {
   passportExpiry?: string;
   workPermitExpiry?: string;
   visaExpiry?: string;
+  lmiaExpiry?: string;
+  contractExpiry?: string;
   cowanCertNumber?: string;
   cowanCertExpiry?: string;
 }
@@ -67,6 +69,8 @@ export interface AuthUser {
   primary?: boolean;
   photo?: string;
   visaExpiry?: string;
+  lmiaExpiry?: string;
+  contractExpiry?: string;
   cowanCertNumber?: string;
   cowanCertExpiry?: string;
   mustChangePin?: boolean;

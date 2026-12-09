@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef } from 'react';
 import {
   Building2, Users, Network, MessageSquare, CalendarDays, ClipboardList, BarChart3, HeartPulse, Gauge, Plane,
   CalendarRange, UserX, HandCoins, Banknote, FileText, CalendarCheck, BookOpen, ShieldCheck, ScrollText,
-  DatabaseBackup, ArrowLeft, UserCog, Timer,
+  DatabaseBackup, ArrowLeft, UserCog, Timer, FileCheck2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { AccessArea } from '../types';
@@ -30,6 +30,7 @@ export const TAB_AREA: Partial<Record<Tab, { area: AccessArea; level: 'view' | '
   'vacation-pay':   { area: 'vacationPay', level: 'view' },
   employees:        { area: 'employees',   level: 'view' },
   departments:      { area: 'employees',   level: 'view' },
+  documents:        { area: 'employees',   level: 'view' },
   'admin-access':   { area: 'adminAccess', level: 'view' },
   'audit-log':      { area: 'audit',       level: 'view' },
   backups:          { area: 'backups',     level: 'view' },
@@ -55,6 +56,10 @@ export const AREAS: Area[] = [
       { tab: 'employees', title: 'Employee Roster', desc: 'Employees, profiles, documents, age and tenure', Icon: Users, tone: 'bg-sky-100 text-sky-700' },
       { tab: 'departments', title: 'Department Overview', desc: 'Employees per department and who is away today', Icon: Network, tone: 'bg-blue-100 text-blue-700' },
     ],
+  },
+  {
+    tab: 'documents', title: 'Document Compliance', desc: 'Monitor expiring work permits, LMIAs, passports, contracts, Cowan insurance and other documents.', Icon: FileCheck2, tone: 'bg-amber-100 text-amber-700',
+    status: () => 'Expiries, renewals and automated reminders',
   },
   {
     tab: 'messages', title: 'Announcements & Messages', desc: 'Announcements for employees and private messages.', Icon: MessageSquare, tone: 'bg-rose-100 text-rose-700',

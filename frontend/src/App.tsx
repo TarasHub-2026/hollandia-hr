@@ -7,6 +7,7 @@ import type { LeavePart } from './components/Dashboard';
 import PaidSickOverviewCard from './components/PaidSickOverviewCard';
 import LoanForm from './components/LoanForm';
 import LabourPage from './components/LabourPage';
+import DocumentCompliancePage from './components/DocumentCompliancePage';
 import EmployeeList from './components/EmployeeList';
 import LeaveRequestForm from './components/LeaveRequestForm';
 import RequestQueue from './components/RequestQueue';
@@ -154,6 +155,7 @@ function MainApp() {
       {tab === 'loan' && <LoanPage />}
       {tab === 'messages' && <MessagesPage />}
       {tab === 'vacation-pay' && <VacationPayPage />}
+      {tab === 'documents' && <DocumentCompliancePage />}
       {tab === 'labour' && <LabourPage />}
       {tab === 'policy'      && <PolicyReference onApplyLoan={() => setTab('loan-form')} />}
       </>
