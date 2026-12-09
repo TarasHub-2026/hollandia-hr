@@ -6,6 +6,7 @@ import { signToken, hashPin, verifyPin, isHashed, requireAuth, requireAdmin, get
 import { logAudit } from '../middleware/audit';
 import { forgotPin, resetPinWithToken, setNewPin } from './pinReset';
 import { registerAdmin, listAdminAccess, decideAdminRequest, removeAdmin, setAdminPermissions, adminRequestStatusFor, PRIMARY_ADMIN_ID } from './adminAccess';
+import { hasLabourAccess } from './labour';
 import { resolvePermissions } from '../services/adminPermissions';
 import { cleanPhoto } from '../services/photo';
 
@@ -37,6 +38,7 @@ function mapAuthUser(row: Record<string, unknown>): AuthUser {
     photo:         (row.photo as string) || undefined,
     // The built-in main administrator account (it approves vacation pay requests).
     primary:       row.role === 'ADMIN' && row.id === PRIMARY_ADMIN_ID ? true : undefined,
+    labourAccess:  hasLabourAccess({ id: row.id as string, role: row.role as string, email: row.email as string | null }) ? true : undefined,
     // Administrators carry their access levels so the app can hide what they cannot use (the server enforces them too).
     permissions:   row.role === 'ADMIN' ? resolvePermissions(row.admin_permissions as string | null) : undefined,
   };

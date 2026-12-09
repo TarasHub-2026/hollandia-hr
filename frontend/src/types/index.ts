@@ -67,6 +67,8 @@ export interface ProfileInput {
 export interface AuthUser {
   /** True for the built-in main administrator account, which approves vacation pay requests. */
   primary?: boolean;
+  /** True for administrators allowed to view and edit Labour Efficiency. */
+  labourAccess?: boolean;
   photo?: string;
   visaExpiry?: string;
   lmiaExpiry?: string;

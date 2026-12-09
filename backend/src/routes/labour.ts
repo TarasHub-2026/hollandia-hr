@@ -10,15 +10,24 @@ import type { LeaveRow } from '../services/labourLeave';
 import { DEPARTMENT_LABELS } from '../types/index';
 import type { Department } from '../types/index';
 
+export const LABOUR_ALLOWED_EMAILS = new Set(['kim@hollandia.ca', 'pedro@hollandia.ca', 'tara@hollandia.ca']);
+export function hasLabourAccess(row: { id?: string; role?: string; email?: string | null } | null | undefined): boolean {
+  if (!row || row.role !== 'ADMIN') return false;
+  if (row.id === PRIMARY_ADMIN_ID) return true;
+  return LABOUR_ALLOWED_EMAILS.has(String(row.email ?? '').trim().toLowerCase());
+}
+
 /**
  * Labour Time Efficiency: each week HR uploads the TA 100 hours and the contractor hours and enters the stems
  * produced and dumped. The app works out stems per labour hour and the overtime and fatigue audit.
  * Uploading a week again replaces that week, so a week can never be counted twice.
- * Only the main administrator account (HR Administrator) can see or change it.
+ * Available to the main administrator account and approved leadership admins (LABOUR_ALLOWED_EMAILS).
  */
 const router = Router();
 router.use(requireAuth, requireAdmin, (req: Request, res: Response, next) => {
-  if (getAuth(req)?.id !== PRIMARY_ADMIN_ID) { res.status(403).json({ error: 'Labour Efficiency is only available to the main administrator account.' }); return; }
+  const id = getAuth(req)?.id;
+  const row = id ? (db.prepare(`SELECT id, role, email FROM employees WHERE id = ?`).get(id) as { id: string; role: string; email: string | null } | undefined) : undefined;
+  if (!hasLabourAccess(row)) { res.status(403).json({ error: 'Labour Efficiency is only available to authorized administrators.' }); return; }
   next();
 });
 

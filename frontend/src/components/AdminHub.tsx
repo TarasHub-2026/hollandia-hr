@@ -126,11 +126,18 @@ export const HUB_OF: Partial<Record<Tab, Tab>> = Object.fromEntries(
 );
 
 type Can = (area: AccessArea, level: 'view' | 'edit') => boolean;
+const LABOUR_ALLOWED_EMAILS = new Set(['kim@hollandia.ca', 'pedro@hollandia.ca', 'tara@hollandia.ca']);
+export function canAccessLabour(u: { role?: string; primary?: boolean; labourAccess?: boolean; email?: string } | null | undefined): boolean {
+  if (!u || u.role !== 'ADMIN') return false;
+  if (u.primary || u.labourAccess) return true;
+  return LABOUR_ALLOWED_EMAILS.has((u.email || '').trim().toLowerCase());
+}
+
 /** Whether an administrator may open a screen; a card with parts is shown when at least one part is. */
-export function tabAllowed(tab: Tab, can: Can, isMain = false): boolean {
+export function tabAllowed(tab: Tab, can: Can, allowLabour = false): boolean {
   const area = AREAS.find(a => a.tab === tab);
-  if (area?.mainOnly && !isMain) return false;
-  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, isMain));
+  if (area?.mainOnly && !allowLabour) return false;
+  if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, allowLabour));
   const need = TAB_AREA[tab];
   return !need || can(need.area, need.level);
 }
@@ -144,7 +151,7 @@ export function AdminHome({ onGo }: { onGo: (t: Tab) => void }) {
   const { user, can } = useAuth();
   const counts = useAdminCounts();
   if (!user) return null;
-  const areas = AREAS.filter(a => tabAllowed(a.tab, can, !!user.primary));
+  const areas = AREAS.filter(a => tabAllowed(a.tab, can, canAccessLabour(user)));
   return (
     <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6">
       <div className="card p-5 md:p-7 bg-gradient-to-r from-brand-800 to-brand-900 text-white shadow-lg">
@@ -183,7 +190,7 @@ export function HubPage({ hub, active, onGo, header, children }: {
   useEffect(() => { if (active) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [active]);
   const area = AREAS.find(a => a.tab === hub);
   if (!area) return null;
-  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, !!user?.primary));
+  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, canAccessLabour(user)));
 
   return (
     <div>

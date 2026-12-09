@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout, { Tab } from './components/Layout';
-import { AdminHome, HubPage, HUB_OF, tabAllowed } from './components/AdminHub';
+import { AdminHome, HubPage, HUB_OF, tabAllowed, canAccessLabour } from './components/AdminHub';
 import { useLeaveData, LeaveKpis, LeaveSection, DepartmentOverview } from './components/Dashboard';
 import type { LeavePart } from './components/Dashboard';
 import PaidSickOverviewCard from './components/PaidSickOverviewCard';
@@ -77,7 +77,7 @@ function MainApp() {
   // An administrator with limited access who lands on a screen they cannot open goes back to the dashboard.
   useEffect(() => {
     if (!isAdmin) return;
-    if (!tabAllowed(tab, can, !!user?.primary)) setTab('dashboard');
+    if (!tabAllowed(tab, can, canAccessLabour(user))) setTab('dashboard');
   }, [tab, isAdmin, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
