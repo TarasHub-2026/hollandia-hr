@@ -6,7 +6,7 @@ import { verifyToken } from '../middleware/security';
  * Per-administrator access. Every administrator is "Full access" unless a restricted set of permissions is saved
  * for them. A restricted set gives each area of the app a level: none (hidden), view (read only) or edit.
  */
-export const AREAS = ['leave', 'employees', 'loans', 'vacationPay', 'messages', 'audit', 'backups', 'adminAccess'] as const;
+export const AREAS = ['leave', 'employees', 'loans', 'vacationPay', 'messages', 'labour', 'audit', 'backups', 'adminAccess'] as const;
 export type Area = typeof AREAS[number];
 export type Level = 'none' | 'view' | 'edit';
 export type Permissions = Record<Area, Level>;
@@ -17,10 +17,16 @@ export const AREA_LABELS: Record<Area, string> = {
   loans: 'Loan applications',
   vacationPay: 'Vacation pay requests',
   messages: 'Announcements and messages',
+  labour: 'Labour efficiency',
   audit: 'Audit log',
   backups: 'Data and backups',
   adminAccess: 'Admin access',
 };
+
+/** Administrators who get Labour Efficiency by default before an explicit per-admin permission is saved. */
+export const DEFAULT_LABOUR_EMAILS = new Set(['kim@hollandia.ca', 'pedro@hollandia.ca', 'tara@hollandia.ca']);
+export const defaultLabourLevel = (opts?: { primary?: boolean; email?: string | null }): Level =>
+  opts?.primary || DEFAULT_LABOUR_EMAILS.has(String(opts?.email ?? '').trim().toLowerCase()) ? 'edit' : 'none';
 
 const all = (level: Level): Permissions => Object.fromEntries(AREAS.map(a => [a, level])) as Permissions;
 export const FULL_ACCESS: Permissions = all('edit');
@@ -28,20 +34,24 @@ export const VIEW_ONLY: Permissions = all('view');
 
 const LEVELS: Level[] = ['none', 'view', 'edit'];
 
-/** Reads a saved set of permissions. Anything missing or unreadable falls back to view only, never to edit. */
-export function parsePermissions(raw: string | null | undefined): Permissions | null {
-  if (!raw) return null; // no restriction saved: full access
+/** Reads a saved set of permissions. Anything missing or unreadable falls back to view only (or defaultLabourLevel for labour), never to edit. */
+export function parsePermissions(raw: string | null | undefined, opts?: { primary?: boolean; email?: string | null }): Permissions | null {
+  if (!raw) return null; // no restriction saved: full access (except labour defaults to defaultLabourLevel)
   try {
     const o = JSON.parse(raw) as Partial<Record<Area, Level>>;
-    return Object.fromEntries(AREAS.map(a => [a, LEVELS.includes(o[a] as Level) ? o[a] : 'view'])) as Permissions;
+    return Object.fromEntries(AREAS.map(a => [
+      a,
+      LEVELS.includes(o[a] as Level) ? o[a] : (a === 'labour' ? defaultLabourLevel(opts) : 'view'),
+    ])) as Permissions;
   } catch {
-    return { ...VIEW_ONLY };
+    return { ...VIEW_ONLY, labour: defaultLabourLevel(opts) };
   }
 }
 
-/** The permissions in force for an administrator row (full access when none are saved). */
-export function resolvePermissions(raw: string | null | undefined): Permissions {
-  return parsePermissions(raw) ?? { ...FULL_ACCESS };
+/** The permissions in force for an administrator row (full access when none are saved, with labour restricted by default). */
+export function resolvePermissions(raw: string | null | undefined, opts?: { primary?: boolean; email?: string | null }): Permissions {
+  if (opts?.primary) return { ...FULL_ACCESS };
+  return parsePermissions(raw, opts) ?? { ...FULL_ACCESS, labour: defaultLabourLevel(opts) };
 }
 
 /** Checks a set of permissions sent by the client and returns a clean copy, or an error message. */
@@ -67,6 +77,7 @@ export function areaOf(path: string): Area | null {
   if (p.startsWith('/loans')) return 'loans';
   if (p.startsWith('/vacation-pay')) return 'vacationPay';
   if (p.startsWith('/comms')) return 'messages';
+  if (p.startsWith('/labour')) return 'labour';
   if (p.startsWith('/audit')) return 'audit';
   if (p.startsWith('/export')) return 'backups';
   if (p.startsWith('/auth/admin-access')) return 'adminAccess';
@@ -113,9 +124,9 @@ export function enforceAdminPermissions(req: Request, res: Response, next: NextF
   if (!h || !h.startsWith('Bearer ')) return next();
   const decoded = verifyToken(h.slice(7));
   if (!decoded) return next();
-  const row = db.prepare(`SELECT role, admin_permissions FROM employees WHERE id = ?`).get(decoded.id) as { role: string; admin_permissions: string | null } | undefined;
+  const row = db.prepare(`SELECT id, role, email, admin_permissions FROM employees WHERE id = ?`).get(decoded.id) as { id: string; role: string; email: string | null; admin_permissions: string | null } | undefined;
   if (!row || row.role !== 'ADMIN') return next();
-  const perms = parsePermissions(row.admin_permissions);
+  const perms = resolvePermissions(row.admin_permissions, { primary: row.id === 'admin-001', email: row.email });
   const d = decide(perms, req.method, req.path);
   if (d.ok) return next();
   const what = d.needed === 'view' ? 'see' : 'change';

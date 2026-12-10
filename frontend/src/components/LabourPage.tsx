@@ -9,7 +9,6 @@ import type { LabourWeek, LabourWeekDetail, LabourLimits, HoursRow, ContractorRo
 import LabourReport from './LabourReport';
 import LabourRosterCheck from './LabourRosterCheck';
 import LabourForecast from './LabourForecast';
-import { canAccessLabour } from './AdminHub';
 
 const n0 = (n: number) => n.toLocaleString('en-CA', { maximumFractionDigits: 0 });
 const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -368,9 +367,8 @@ function WeekView({ detail, limits, includeDumped, canEdit, onChanged, onDeleted
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function LabourPage() {
-  const { user } = useAuth();
-  // Available to the main administrator account and authorized leadership administrators.
-  const canEdit = canAccessLabour(user);
+  const { can } = useAuth();
+  const canEdit = can('labour', 'edit');
   const [weeks, setWeeks] = useState<LabourWeek[]>([]);
   const [limits, setLimits] = useState<LabourLimits>({ otRatio: 0.05, otAmberHours: 8, workedRedHours: 60 });
   const [sel, setSel] = useState<string>('');

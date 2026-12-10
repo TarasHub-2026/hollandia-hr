@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Shield, Calendar, Users, Clock, AlertTriangle, Plane, Timer, ChevronDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import LabourBenchmarks from './LabourBenchmarks';
-import { canAccessLabour } from './AdminHub';
 import PolicySection from './PolicySection';
 
 const BLOCKS = [
@@ -32,8 +31,8 @@ const Section = PolicySection;
 /** `embedded`: shown inside the Policy Rules card on My Dashboard (no page heading or padding).
  *  The main administrator also gets a Labour Efficiency card next to the Leave of Absence & Vacation rules. */
 export default function PolicyReference({ onApplyLoan, embedded = false }: { onApplyLoan?: () => void; embedded?: boolean }) {
-  const { user } = useAuth();
-  const showLabour = canAccessLabour(user);
+  const { user, can } = useAuth();
+  const showLabour = can('labour', 'view');
   // Each card folds open and closed; nothing is open until a card is chosen.
   const [card, setCard] = useState<'leave' | 'labour' | null>(null);
   const cards = [

@@ -31,6 +31,7 @@ export const TAB_AREA: Partial<Record<Tab, { area: AccessArea; level: 'view' | '
   employees:        { area: 'employees',   level: 'view' },
   departments:      { area: 'employees',   level: 'view' },
   documents:        { area: 'employees',   level: 'view' },
+  labour:           { area: 'labour',      level: 'view' },
   'admin-access':   { area: 'adminAccess', level: 'view' },
   'audit-log':      { area: 'audit',       level: 'view' },
   backups:          { area: 'backups',     level: 'view' },
@@ -44,7 +45,7 @@ export const useAdminCounts = () => useContext(CountsContext);
 
 type IconType = typeof Users;
 interface Part { tab: Tab; title: string; desc: string; Icon: IconType; tone: string; badge?: (c: AdminCounts) => number }
-interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string; mainOnly?: boolean; labourOnly?: boolean }
+interface Area extends Part { parts?: Part[]; status: (c: AdminCounts) => string; mainOnly?: boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -105,7 +106,6 @@ export const AREAS: Area[] = [
   {
     tab: 'labour', title: 'Labour Efficiency', desc: 'Stems per labour hour and the overtime and fatigue audit.', Icon: Timer, tone: 'bg-lime-100 text-lime-700',
     status: () => 'Stems per hour, overtime and fatigue',
-    labourOnly: true, // main administrator + approved leadership emails
   },
   {
     tab: 'admin', title: 'Admin Access', desc: 'Administrator access, the HR eligibility check, the audit log and data backups.', Icon: ShieldCheck, tone: 'bg-red-100 text-red-700',
@@ -127,20 +127,13 @@ export const HUB_OF: Partial<Record<Tab, Tab>> = Object.fromEntries(
 );
 
 type Can = (area: AccessArea, level: 'view' | 'edit') => boolean;
-const LABOUR_ALLOWED_EMAILS = new Set(['kim@hollandia.ca', 'pedro@hollandia.ca', 'tara@hollandia.ca']);
-export function canAccessLabour(u: { role?: string; primary?: boolean; labourAccess?: boolean; email?: string } | null | undefined): boolean {
-  if (!u || u.role !== 'ADMIN') return false;
-  if (u.primary || u.labourAccess) return true;
-  return LABOUR_ALLOWED_EMAILS.has((u.email || '').trim().toLowerCase());
-}
 
 /** Whether an administrator may open a screen; a card with parts is shown when at least one part is. */
-export function tabAllowed(tab: Tab, can: Can, opts: { isMain?: boolean; allowLabour?: boolean } = {}): boolean {
+export function tabAllowed(tab: Tab, can: Can, opts: { isMain?: boolean } = {}): boolean {
   const area = AREAS.find(a => a.tab === tab);
   const parentTab = HUB_OF[tab];
   const parentArea = parentTab ? AREAS.find(a => a.tab === parentTab) : undefined;
   if ((area?.mainOnly || parentArea?.mainOnly) && !opts.isMain) return false;
-  if ((area?.labourOnly || parentArea?.labourOnly) && !opts.allowLabour) return false;
   if (area?.parts) return area.parts.some(p => tabAllowed(p.tab, can, opts));
   const need = TAB_AREA[tab];
   return !need || can(need.area, need.level);
@@ -155,7 +148,7 @@ export function AdminHome({ onGo }: { onGo: (t: Tab) => void }) {
   const { user, can } = useAuth();
   const counts = useAdminCounts();
   if (!user) return null;
-  const areas = AREAS.filter(a => tabAllowed(a.tab, can, { isMain: !!user.primary, allowLabour: canAccessLabour(user) }));
+  const areas = AREAS.filter(a => tabAllowed(a.tab, can, { isMain: !!user.primary }));
   return (
     <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6">
       <div className="card p-5 md:p-7 bg-gradient-to-r from-brand-800 to-brand-900 text-white shadow-lg">
@@ -194,7 +187,7 @@ export function HubPage({ hub, active, onGo, header, children }: {
   useEffect(() => { if (active) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [active]);
   const area = AREAS.find(a => a.tab === hub);
   if (!area) return null;
-  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, { isMain: !!user?.primary, allowLabour: canAccessLabour(user) }));
+  const parts = (area.parts || []).filter(p => tabAllowed(p.tab, can, { isMain: !!user?.primary }));
 
   return (
     <div>

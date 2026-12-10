@@ -69,7 +69,7 @@ export function listAdminAccess(req: Request, res: Response) {
     { id: string; name: string; username: string | null; email: string | null; created_at: string; admin_permissions: string | null }[];
   res.json({
     requests: requests.map(publicReq),
-    admins: admins.map(a => ({ id: a.id, name: a.name, username: a.username ?? '', email: a.email ?? '', createdAt: a.created_at, primary: a.id === PRIMARY_ADMIN_ID, permissions: resolvePermissions(a.admin_permissions) })),
+    admins: admins.map(a => ({ id: a.id, name: a.name, username: a.username ?? '', email: a.email ?? '', createdAt: a.created_at, primary: a.id === PRIMARY_ADMIN_ID, permissions: resolvePermissions(a.admin_permissions, { primary: a.id === PRIMARY_ADMIN_ID, email: a.email }) })),
   });
 }
 
@@ -121,7 +121,7 @@ export function setAdminPermissions(req: Request, res: Response) {
   if (me.id !== PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'Admin Access is only available to the built-in HR Administrator account.' });
   if (id === PRIMARY_ADMIN_ID) return res.status(403).json({ error: 'The main administrator account always has full access.' });
   if (id === me.id) return res.status(403).json({ error: 'You cannot change your own access.' });
-  const row = db.prepare(`SELECT id, name, username, admin_permissions FROM employees WHERE id = ? AND role = 'ADMIN'`).get(id) as { id: string; name: string; username: string | null; admin_permissions: string | null } | undefined;
+  const row = db.prepare(`SELECT id, name, username, email, admin_permissions FROM employees WHERE id = ? AND role = 'ADMIN'`).get(id) as { id: string; name: string; username: string | null; email: string | null; admin_permissions: string | null } | undefined;
   if (!row) return res.status(404).json({ error: 'Administrator not found' });
 
   const b = req.body as { preset?: unknown; permissions?: unknown };
@@ -133,9 +133,9 @@ export function setAdminPermissions(req: Request, res: Response) {
     if (typeof v === 'string') return res.status(400).json({ error: v });
     next = v;
   }
-  const before = resolvePermissions(row.admin_permissions);
-  // Full access is stored as nothing at all, so a restriction can never be left over by accident.
-  db.prepare(`UPDATE employees SET admin_permissions = ?, updated_at = ? WHERE id = ?`).run(isFull(next) ? null : JSON.stringify(next), new Date().toISOString(), id);
+  const before = resolvePermissions(row.admin_permissions, { primary: false, email: row.email });
+  // Always persist the explicit permissions JSON so granted/revoked areas (including Labour Efficiency) are preserved.
+  db.prepare(`UPDATE employees SET admin_permissions = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify(next), new Date().toISOString(), id);
   const changes = AREAS.filter(a => before[a] !== next[a]).map(a => `${AREA_LABELS[a]}: ${before[a]} to ${next[a]}`);
   logAudit(req, 'ADMIN_ACCESS_PERMISSIONS', { targetType: 'employee', targetId: id, targetName: row.name, details: `${row.username ?? ''} ${isFull(next) ? 'now has full access' : 'access updated'}${changes.length ? ` (${changes.join('; ')})` : ' (no change)'}` });
   res.json({ id, permissions: next });

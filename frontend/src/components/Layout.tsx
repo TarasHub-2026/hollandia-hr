@@ -7,7 +7,7 @@ import { useEmployeeNotices, NoticeToasts, areaOf } from './EmployeeNotices';
 import PushToggle from './PushToggle';
 import AppFooter from './AppFooter';
 import { useCommsSummary } from '../api/comms';
-import { AREAS, HUB_OF, tabAllowed, canAccessLabour, AdminCountsProvider } from './AdminHub';
+import { AREAS, HUB_OF, tabAllowed, AdminCountsProvider } from './AdminHub';
 export { TAB_AREA } from './AdminHub';
 
 export type Tab = 'dashboard' | 'employee-portal' | 'new-request' | 'leave-form' | 'employees' | 'requests' | 'policy' | 'profile' | 'leave-summary' | 'audit-log' | 'backups' | 'admin-access' | 'loan' | 'vacation-pay' | 'messages' | 'forms' | 'my-leave' | 'my-messages' | 'my-forms' | 'my-policy'
@@ -38,7 +38,7 @@ const ADMIN_NAV: { id: Tab; label: string; icon: React.ReactNode }[] = [
 
 export default function Layout({ activeTab, onTabChange, children }: LayoutProps) {
   const { user, isAdmin, can, logout } = useAuth();
-  const navItems = isAdmin ? ADMIN_NAV.filter(i => tabAllowed(i.id, can, { isMain: !!user?.primary, allowLabour: canAccessLabour(user) })) : EMPLOYEE_NAV;
+  const navItems = isAdmin ? ADMIN_NAV.filter(i => tabAllowed(i.id, can, { isMain: !!user?.primary })) : EMPLOYEE_NAV;
   // An administrator with limited access sees what that means, so a disabled action is never a surprise.
   const limited = isAdmin && ACCESS_AREAS.some(a => !can(a.id, 'edit'));
   const viewOnly = ACCESS_AREAS.filter(a => can(a.id, 'view') && !can(a.id, 'edit')).map(a => a.label);

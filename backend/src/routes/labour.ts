@@ -5,29 +5,27 @@ import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
 import { LABOUR_OT_RATIO_LIMIT, LABOUR_OT_AMBER_HOURS, LABOUR_WORKED_RED_HOURS } from '../data/policy';
 import { PRIMARY_ADMIN_ID } from './adminAccess';
+import { resolvePermissions } from '../services/adminPermissions';
 import { isoYear, leaveWeeks } from '../services/labourLeave';
 import type { LeaveRow } from '../services/labourLeave';
 import { DEPARTMENT_LABELS } from '../types/index';
 import type { Department } from '../types/index';
 
-export const LABOUR_ALLOWED_EMAILS = new Set(['kim@hollandia.ca', 'pedro@hollandia.ca', 'tara@hollandia.ca']);
-export function hasLabourAccess(row: { id?: string; role?: string; email?: string | null } | null | undefined): boolean {
-  if (!row || row.role !== 'ADMIN') return false;
-  if (row.id === PRIMARY_ADMIN_ID) return true;
-  return LABOUR_ALLOWED_EMAILS.has(String(row.email ?? '').trim().toLowerCase());
-}
-
 /**
  * Labour Time Efficiency: each week HR uploads the TA 100 hours and the contractor hours and enters the stems
  * produced and dumped. The app works out stems per labour hour and the overtime and fatigue audit.
  * Uploading a week again replaces that week, so a week can never be counted twice.
- * Available to the main administrator account and approved leadership admins (LABOUR_ALLOWED_EMAILS).
+ * Access is controlled per administrator via Admin Access (the 'labour' permission area: none / view / edit).
  */
 const router = Router();
 router.use(requireAuth, requireAdmin, (req: Request, res: Response, next) => {
   const id = getAuth(req)?.id;
-  const row = id ? (db.prepare(`SELECT id, role, email FROM employees WHERE id = ?`).get(id) as { id: string; role: string; email: string | null } | undefined) : undefined;
-  if (!hasLabourAccess(row)) { res.status(403).json({ error: 'Labour Efficiency is only available to authorized administrators.' }); return; }
+  const row = id ? (db.prepare(`SELECT id, role, email, admin_permissions FROM employees WHERE id = ?`).get(id) as { id: string; role: string; email: string | null; admin_permissions: string | null } | undefined) : undefined;
+  if (!row || row.role !== 'ADMIN') { res.status(403).json({ error: 'Labour Efficiency is only available to authorized administrators.' }); return; }
+  const perms = resolvePermissions(row.admin_permissions, { primary: row.id === PRIMARY_ADMIN_ID, email: row.email });
+  const isRead = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+  const ok = isRead ? perms.labour !== 'none' : perms.labour === 'edit';
+  if (!ok) { res.status(403).json({ error: isRead ? 'You do not have access to Labour Efficiency.' : 'Your access to Labour Efficiency is view-only.' }); return; }
   next();
 });
 
