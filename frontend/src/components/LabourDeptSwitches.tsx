@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  QrCode, Printer, Copy, Check, ArrowLeftRight, RefreshCw, Download, Trash2, Search, Users, Clock, Monitor, IdCard, RotateCcw, User,
+  QrCode, Printer, Copy, Check, ArrowLeftRight, RefreshCw, Download, Trash2, Search, Users, Clock, Monitor, CreditCard, RotateCcw, User,
 } from 'lucide-react';
 import { DEPARTMENTS, DEPARTMENT_LABELS } from '../types';
 import type { Department } from '../types';
@@ -315,7 +315,7 @@ export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
             onClick={() => setSub('badges')}
             className={`px-4 py-2 flex items-center gap-1.5 border-l border-gray-200 ${sub === 'badges' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
           >
-            <IdCard size={15} /> Employee Badges
+            <CreditCard size={15} /> Employee Badges
           </button>
         </div>
 
