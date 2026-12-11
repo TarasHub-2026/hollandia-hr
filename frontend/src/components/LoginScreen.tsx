@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Flower2, Lock, User, ShieldCheck, AlertCircle, ArrowRight, KeyRound } from 'lucide-react';
+import { Flower2, Lock, User, ShieldCheck, AlertCircle, ArrowRight, KeyRound, QrCode } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { DEPARTMENT_LABELS } from '../types';
+import type { Department } from '../types';
 import ProfileForm from './ProfileForm';
 import AdminSignupForm from './AdminSignupForm';
 import { ForgotPinPanel, ResetPinPanel } from './PinRecovery';
 import AppFooter from './AppFooter';
 
-export default function LoginScreen() {
+export default function LoginScreen({ qrDepartment }: { qrDepartment?: Department | null } = {}) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<'employee' | 'admin' | 'signup'>('employee');
   const [signupRole, setSignupRole] = useState<'employee' | 'admin'>('employee');
@@ -65,6 +67,12 @@ export default function LoginScreen() {
           {panel === 'forgot' && <ForgotPinPanel onBack={closePanel} />}
           {panel === 'reset' && <ResetPinPanel token={resetToken} onDone={closePanel} />}
           {!panel && <>
+          {qrDepartment && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2.5">
+              <QrCode size={18} className="text-emerald-700 shrink-0" />
+              <span>Sign in to record your department switch to <strong>{DEPARTMENT_LABELS[qrDepartment]}</strong>.</span>
+            </div>
+          )}
           {/* Mode Switcher Tabs */}
           <div className="flex bg-gray-100 p-1 rounded-xl mb-6 text-sm font-semibold">
             <button

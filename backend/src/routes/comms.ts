@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/database';
 import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
-import { notifyEmployeeInApp } from '../services/employeeNotify';
+import { notifyAnnouncement, notifyHrMessage } from '../services/employeeNotify';
 import { notifyAdminsPush } from '../services/push';
 import { notifyHrEmail } from '../services/mailer';
 import { reminderLines } from '../services/leaveStartReminders';
@@ -81,7 +81,7 @@ router.get('/announcements', requireAuth, (req: Request, res: Response) => {
   }));
 });
 
-// POST /api/comms/announcements  (HR posts; every employee gets a pop-up and phone alert)
+// POST /api/comms/announcements  (HR posts; every employee gets a pop-up, phone alert, and email)
 router.post('/announcements', requireAdmin, (req: Request, res: Response) => {
   const b = (req.body || {}) as Row;
   const title = cleanText(b.title, TITLE_MAX), body = cleanText(b.body, BODY_MAX);
@@ -106,7 +106,7 @@ router.post('/announcements', requireAdmin, (req: Request, res: Response) => {
     return res.status(201).json({ id, notified: 0 });
   }
   const people = db.prepare(`SELECT id FROM employees WHERE ${READERS_SQL}`).all() as { id: string }[];
-  people.forEach(p => notifyEmployeeInApp(p.id, 'ANNOUNCEMENT', `Important announcement from ${poster}: ${title}`, snippet(body)));
+  notifyAnnouncement(people.map(p => p.id), poster, title, body, endsOn);
   logAudit(req, 'ANNOUNCEMENT_POST', { targetType: 'announcement', targetId: id, targetName: title, details: `Sent to ${people.length} employee(s)${endsOn ? ` | until ${endsOn}` : ''}` });
   res.status(201).json({ id, notified: people.length });
 });
@@ -239,7 +239,7 @@ router.post('/threads', requireAdmin, (req: Request, res: Response) => {
       db.prepare(`INSERT INTO messages (id, thread_id, sender_role, sender_id, body, created_at) VALUES (?, ?, 'HR', ?, ?, ?)`).run(uuidv4(), tid, adminId, body, now);
     }
   })();
-  people.forEach(p => notifyEmployeeInApp(p.id, 'MESSAGE', `Message from ${sender}: ${subject}`, snippet(body)));
+  notifyHrMessage(people.map(p => p.id), sender, subject, body, false);
   logAudit(req, 'MESSAGE_SEND', { targetType: 'message', targetName: subject, details: `To ${people.length} employee(s): ${people.slice(0, 5).map(p => p.name).join(', ')}${people.length > 5 ? '…' : ''}` });
   res.status(201).json({ created: people.length });
 });
@@ -260,7 +260,7 @@ router.post('/threads/:id/messages', requireAuth, (req: Request, res: Response) 
   db.prepare(`UPDATE message_threads SET last_message_at = ? WHERE id = ?`).run(now, id);
 
   if (isAdmin) {
-    notifyEmployeeInApp(t.employee_id, 'MESSAGE', `Message from ${adminLabel(a.id)}: ${t.subject}`, snippet(body));
+    notifyHrMessage([t.employee_id], adminLabel(a.id), t.subject, body, true);
   } else {
     logAudit(req, 'MESSAGE_REPLY', { targetType: 'message', targetId: id, targetName: t.employee_name, details: `Reply: ${t.subject}` });
     notifyAdminsPush('New message from an employee', `${t.employee_name}: ${snippet(body, 80)}`);

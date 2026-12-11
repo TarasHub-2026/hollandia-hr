@@ -51,7 +51,58 @@ export const labourApi = {
   forecast: (year: number) => api.get<ForecastData>('/api/labour/forecast', { params: { year } }).then(r => r.data),
   saveForecastSettings: (year: number, settings: ForecastSettings) => api.put<{ settings: ForecastSettings }>('/api/labour/forecast/settings', { year, settings }).then(r => r.data),
   saveForecastStems: (year: number, rows: { week: number; expectedStems: number | null }[]) => api.put<{ saved: number; cleared: number }>('/api/labour/forecast', { year, rows }).then(r => r.data),
+  mySwitches: () => api.get<MySwitchesResponse>('/api/labour/my-switches').then(r => r.data),
+  recordSwitch: (payload: { toDepartment: string; source?: 'QR' | 'MANUAL'; note?: string }) =>
+    api.post<{ ok: boolean; item: DeptSwitchItem; currentDepartment: string; currentDepartmentLabel: string; returningHome: boolean }>('/api/labour/my-switches', payload).then(r => r.data),
+  endSwitch: () => api.post<{ ok: boolean; ended: boolean; durationMinutes?: number }>('/api/labour/my-switches/end').then(r => r.data),
+  deptSwitches: (params?: { from?: string; to?: string; year?: number; week?: number; department?: string }) =>
+    api.get<AdminDeptSwitchesResponse>('/api/labour/dept-switches', { params }).then(r => r.data),
+  deleteDeptSwitch: (id: string) => api.delete<{ ok: boolean }>(`/api/labour/dept-switches/${encodeURIComponent(id)}`).then(r => r.data),
 };
+
+export interface DeptSwitchItem {
+  id: string;
+  employeeId: string;
+  fromDepartment: string;
+  fromDepartmentLabel: string;
+  toDepartment: string;
+  toDepartmentLabel: string;
+  switchedAt: string;
+  endedAt: string | null;
+  workDate: string;
+  year: number;
+  week: number;
+  source: 'QR' | 'MANUAL';
+  note: string | null;
+  active: boolean;
+  durationMinutes: number | null;
+}
+
+export interface AdminDeptSwitchItem extends DeptSwitchItem {
+  employeeName: string;
+  employeeNumber: string;
+  homeDepartment: string;
+  homeDepartmentLabel: string;
+}
+
+export interface MySwitchesResponse {
+  today: string;
+  homeDepartment: string;
+  homeDepartmentLabel: string;
+  currentDepartment: string;
+  currentDepartmentLabel: string;
+  activeSwitch: DeptSwitchItem | null;
+  todaySwitches: DeptSwitchItem[];
+  recentSwitches: DeptSwitchItem[];
+}
+
+export interface AdminDeptSwitchesResponse {
+  today: string;
+  switches: AdminDeptSwitchItem[];
+  activeNow: AdminDeptSwitchItem[];
+  byDepartment: { department: string; label: string; switchesIn: number; switchesOut: number; hoursIn: number; uniqueEmployees: number }[];
+  flows: { from: string; fromLabel: string; to: string; toLabel: string; count: number; minutes: number; hours: number }[];
+}
 
 /** Manpower forecast settings, saved per forecast year (see utils/labourForecast for how they are used). */
 export interface ForecastSettings {

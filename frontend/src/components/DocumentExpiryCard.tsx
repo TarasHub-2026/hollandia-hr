@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ShieldAlert, ShieldCheck, FileWarning, ChevronRight } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ShieldAlert, ShieldCheck, FileWarning, ChevronRight, Edit3, X, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { documentsApi } from '../api/documents';
 import type { DocumentItem, RenewalStatus } from '../api/documents';
@@ -32,9 +32,12 @@ const STYLE: Record<Level, { box: string; chip: string; label: string }> = {
 };
 
 const RENEWAL_LABEL: Partial<Record<RenewalStatus, string>> = {
-  IN_PROGRESS: 'Renewal in progress with HR',
-  SUBMITTED:   'Renewal submitted',
+  IN_PROGRESS: 'Renewal Started',
+  SUBMITTED:   'Submitted / Maintained Status',
 };
+
+const errMsg = (e: unknown, d: string) =>
+  (e as { response?: { data?: { error?: string } } })?.response?.data?.error || (e instanceof Error ? e.message : d);
 
 interface Props { onOpenProfile?: () => void }
 
@@ -55,13 +58,17 @@ export function documentAlert(u: { immigrationStatus?: string; workPermitExpiry?
 export default function DocumentExpiryCard({ onOpenProfile }: Props) {
   const { user } = useAuth();
   const [serverDocs, setServerDocs] = useState<DocumentItem[] | null>(null);
+  const [editing, setEditing] = useState<{ key: string; name: string; renewalStatus: RenewalStatus; renewalReference: string | null } | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const loadDocs = useCallback(() => {
+    if (!user || user.role === 'ADMIN') return;
+    documentsApi.my().then(r => setServerDocs(r.items)).catch(() => {});
+  }, [user]);
 
   useEffect(() => {
-    if (!user || user.role === 'ADMIN') return;
-    let stop = false;
-    documentsApi.my().then(r => { if (!stop) setServerDocs(r.items); }).catch(() => {});
-    return () => { stop = true; };
-  }, [user]);
+    loadDocs();
+  }, [loadDocs]);
 
   if (!user) return null;
 
@@ -73,6 +80,7 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
         level: d.urgency as Level,
         days: d.daysLeft ?? 0,
         renewalStatus: d.renewalStatus,
+        renewalReference: d.renewalReference,
         docNumber: d.docNumber,
       }))
     : user.immigrationStatus === 'TFW'
@@ -83,11 +91,12 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
           { key: 'passport',    name: 'Passport',          date: user.passportExpiry },
           ...(user.contractExpiry ? [{ key: 'contract', name: 'Employment Contract', date: user.contractExpiry }] : []),
           { key: 'cowan',       name: 'Cowan Insurance',   date: user.cowanCertExpiry },
-        ].map(d => ({ ...d, ...levelOf(d.date), renewalStatus: 'VALID' as RenewalStatus, docNumber: null as string | null }))
+        ].map(d => ({ ...d, ...levelOf(d.date), renewalStatus: 'VALID' as RenewalStatus, renewalReference: null as string | null, docNumber: null as string | null }))
       : [];
 
   if (!docs.length) return null;
 
+  const expiredUnfilled = docs.filter(d => d.level === 'expired' && d.renewalStatus === 'VALID');
   const expiring = docs.filter(d => (d.level === 'expired' || d.level === 'critical' || d.level === 'urgent' || d.level === 'warning') && d.renewalStatus === 'VALID');
   const missing = docs.filter(d => d.level === 'missing');
   const urgent = docs.some(d => (d.level === 'expired' || d.level === 'critical' || d.level === 'urgent') && d.renewalStatus === 'VALID');
@@ -96,7 +105,8 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
 
   const names = (list: typeof docs) => list.map(d => d.name).join(', ').replace(/, ([^,]*)$/, ' and $1');
   const summary = [
-    expiring.length ? `${names(expiring)} ${expiring.length === 1 ? 'is' : 'are'} expired or expiring soon.` : '',
+    expiredUnfilled.length ? `${names(expiredUnfilled)} ${expiredUnfilled.length === 1 ? 'is' : 'are'} expired — please update the renewal status and application/LMIA reference below.` : '',
+    expiring.length && !expiredUnfilled.length ? `${names(expiring)} ${expiring.length === 1 ? 'is' : 'are'} expiring soon.` : '',
     missing.length ? `Please enter the expiry date for your ${names(missing)}.` : '',
   ].filter(Boolean).join(' ') || 'Your documents are up to date.';
 
@@ -115,13 +125,21 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
         )}
       </div>
 
+      {savedMsg && (
+        <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5"><CheckCircle2 size={14} /> {savedMsg}</span>
+          <button type="button" onClick={() => setSavedMsg(null)} className="opacity-60 hover:opacity-100"><X size={13} /></button>
+        </div>
+      )}
+
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         {docs.map(d => {
           const s = STYLE[d.level];
           const renewalLabel = RENEWAL_LABEL[d.renewalStatus];
           const needsAction = (d.level === 'expired' || d.level === 'critical' || d.level === 'urgent' || d.level === 'warning' || d.level === 'missing') && !renewalLabel;
+          const isExpiredUnfilled = d.level === 'expired' && d.renewalStatus === 'VALID';
           return (
-            <div key={d.key} className={`rounded-lg border p-3 ${renewalLabel ? 'bg-blue-50/50 border-blue-200' : s.box}`}>
+            <div key={d.key} className={`rounded-lg border p-3 flex flex-col ${renewalLabel ? 'bg-blue-50/50 border-blue-200' : s.box}`}>
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-gray-900 truncate" title={d.name}>{d.name}</p>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${renewalLabel ? 'bg-blue-100 text-blue-800' : s.chip}`}>
@@ -138,19 +156,110 @@ export default function DocumentExpiryCard({ onOpenProfile }: Props) {
               ) : (
                 <p className="text-xs text-gray-700 mt-1">No expiry date on file yet.</p>
               )}
-              {needsAction && onOpenProfile && ['work_permit', 'visa', 'passport', 'cowan'].includes(d.key) && (
-                <button className="text-xs text-brand-700 hover:underline mt-1.5 flex items-center gap-0.5" onClick={onOpenProfile}>
-                  {d.level === 'missing' ? 'Enter the date' : 'Renewed? Update the date'} <ChevronRight size={11} />
-                </button>
+              {d.renewalReference && (
+                <p className="text-[11px] text-gray-600 mt-1 truncate" title={d.renewalReference}>
+                  Ref: <span className="font-medium text-gray-800">{d.renewalReference}</span>
+                </p>
               )}
+              <div className="mt-auto pt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setSavedMsg(null); setEditing({ key: d.key, name: d.name, renewalStatus: d.renewalStatus, renewalReference: d.renewalReference }); }}
+                  className={isExpiredUnfilled
+                    ? 'text-xs font-semibold text-white bg-red-600 hover:bg-red-700 px-2.5 py-1 rounded-md flex items-center gap-1'
+                    : 'text-xs font-medium text-brand-700 hover:underline flex items-center gap-1'}
+                >
+                  <Edit3 size={11} /> {isExpiredUnfilled ? 'Update renewal status' : renewalLabel ? 'Edit renewal' : 'Update renewal'}
+                </button>
+                {needsAction && onOpenProfile && ['work_permit', 'visa', 'passport', 'cowan'].includes(d.key) && (
+                  <button type="button" className="text-xs text-gray-600 hover:underline flex items-center gap-0.5" onClick={onOpenProfile}>
+                    {d.level === 'missing' ? 'Enter date' : 'Update date'} <ChevronRight size={11} />
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}
       </div>
 
       <p className="text-[11px] text-gray-500">
-        Alerts start 6 months before expiry for immigration documents, 90 days for contracts, and 60 days for Cowan Insurance and other certificates. For home-country leave, your passport must stay valid at least 4 months after you return, and your work permit at least 4 months after your leave starts.
+        Alerts start 6 months before expiry for immigration documents, 90 days for contracts, and 60 days for Cowan Insurance and other certificates. If a document is expired, automated reminders will continue weekly until you update your Renewal Status or enter the new expiry date.
       </p>
+
+      {editing && (
+        <EmployeeRenewalModal
+          doc={editing}
+          onClose={() => setEditing(null)}
+          onSaved={msg => { setEditing(null); setSavedMsg(msg); loadDocs(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function EmployeeRenewalModal({ doc, onClose, onSaved }: {
+  doc: { key: string; name: string; renewalStatus: RenewalStatus; renewalReference: string | null };
+  onClose: () => void;
+  onSaved: (msg: string) => void;
+}) {
+  const [renewalStatus, setRenewalStatus] = useState<RenewalStatus>(doc.renewalStatus);
+  const [renewalReference, setRenewalReference] = useState(doc.renewalReference || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      await documentsApi.updateMyRenewal(doc.key, {
+        renewalStatus,
+        renewalReference: renewalReference.trim() || null,
+      });
+      onSaved(`Updated renewal status for ${doc.name}.`);
+    } catch (err) {
+      setError(errMsg(err, 'Could not save renewal details.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="card w-full max-w-md" onClick={e => e.stopPropagation()}>
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+          <div>
+            <h3 className="font-bold text-gray-900 text-base">{doc.name} — Renewal Details</h3>
+            <p className="text-xs text-gray-500">Let HR know if you have started or submitted your renewal.</p>
+          </div>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+        </div>
+        <form onSubmit={submit} className="p-5 space-y-4">
+          {error && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs">{error}</div>}
+          <div>
+            <label className="form-label">Renewal Status</label>
+            <select className="form-select" value={renewalStatus} onChange={e => setRenewalStatus(e.target.value as RenewalStatus)}>
+              <option value="VALID">Not in renewal (normal expiry alerts)</option>
+              <option value="IN_PROGRESS">Renewal Started (pauses automated reminders)</option>
+              <option value="SUBMITTED">Submitted / Maintained Status (pauses automated reminders)</option>
+            </select>
+          </div>
+          <div>
+            <label className="form-label">Application / LMIA Reference #</label>
+            <input
+              className="form-input"
+              placeholder="e.g. IRCC-W309..., LMIA-..."
+              maxLength={120}
+              value={renewalReference}
+              onChange={e => setRenewalReference(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
+            <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

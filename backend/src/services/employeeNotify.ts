@@ -148,3 +148,88 @@ export function notifyEmployeeInApp(employeeId: string, kind: string, title: str
     console.warn('[notify] could not notify employee:', e instanceof Error ? e.message : e);
   }
 }
+
+const snippet = (s: string, n = 110) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+let mailChain: Promise<void> = Promise.resolve();
+
+function queueEmails(emails: { to: string; subject: string; html: string; text: string }[]): void {
+  if (!emails.length) return;
+  mailChain = mailChain.then(async () => {
+    for (const m of emails) {
+      await sendMail(m);
+      await sleep(600);
+    }
+  }).catch(e => {
+    console.warn('[notify] background email queue error:', e instanceof Error ? e.message : e);
+  });
+}
+
+/** Notifies employees of a new HR announcement: in-app notice, push alert, and email asking them to read and acknowledge it. Never throws. */
+export function notifyAnnouncement(employeeIds: string[], poster: string, title: string, body: string, endsOn?: string | null): void {
+  const canEmail = mailEnabled() && process.env.NOTIFY_EMPLOYEE !== 'false';
+  const link = (process.env.APP_URL || 'https://tarashub-2026.github.io/hollandia-hr/').trim();
+  const emails: { to: string; subject: string; html: string; text: string }[] = [];
+  const lookup = db.prepare(`SELECT name, email, role FROM employees WHERE id = ?`);
+
+  for (const id of employeeIds) {
+    try {
+      notifyEmployeeInApp(id, 'ANNOUNCEMENT', `Important announcement from ${poster}: ${title}`, snippet(body));
+      if (!canEmail) continue;
+      const emp = lookup.get(id) as { name: string; email: string | null; role: string } | undefined;
+      if (!emp || emp.role === 'ADMIN' || !emp.email || !/^\S+@\S+\.\S+$/.test(emp.email)) continue;
+      const rows: [string, string][] = [
+        ['Announcement', title],
+        ['From', poster],
+        ['Message', snippet(body, 400)],
+      ];
+      if (endsOn) rows.push(['Posted until', fmtDate(endsOn)]);
+      const m = layout(
+        `Important announcement from ${poster}`,
+        rows,
+        `Hi ${firstName(emp.name)}, ${poster} posted an important announcement in the Hollandia HR app. Please open the app to read and acknowledge it.`,
+        'Read and acknowledge in the app',
+        link,
+      );
+      emails.push({ to: emp.email, subject: `Important announcement from ${poster}: ${title}`, ...m });
+    } catch (e) {
+      console.warn('[notify] could not notify employee of announcement:', e instanceof Error ? e.message : e);
+    }
+  }
+  queueEmails(emails);
+}
+
+/** Notifies employee(s) of a new message or reply from HR: in-app notice, push alert, and email. Never throws. */
+export function notifyHrMessage(employeeIds: string[], sender: string, subject: string, body: string, isReply = false): void {
+  const canEmail = mailEnabled() && process.env.NOTIFY_EMPLOYEE !== 'false';
+  const link = (process.env.APP_URL || 'https://tarashub-2026.github.io/hollandia-hr/').trim();
+  const emails: { to: string; subject: string; html: string; text: string }[] = [];
+  const lookup = db.prepare(`SELECT name, email, role FROM employees WHERE id = ?`);
+
+  for (const id of employeeIds) {
+    try {
+      notifyEmployeeInApp(id, 'MESSAGE', `Message from ${sender}: ${subject}`, snippet(body));
+      if (!canEmail) continue;
+      const emp = lookup.get(id) as { name: string; email: string | null; role: string } | undefined;
+      if (!emp || emp.role === 'ADMIN' || !emp.email || !/^\S+@\S+\.\S+$/.test(emp.email)) continue;
+      const rows: [string, string][] = [
+        ['Subject', subject],
+        ['From', sender],
+        ['Message', snippet(body, 400)],
+      ];
+      const m = layout(
+        isReply ? `New reply from ${sender}` : `Important message from ${sender}`,
+        rows,
+        isReply
+          ? `Hi ${firstName(emp.name)}, ${sender} replied to your conversation in the Hollandia HR app. Please open the app to read the message and respond if needed.`
+          : `Hi ${firstName(emp.name)}, ${sender} sent you an important message in the Hollandia HR app. Please open the app to read it.`,
+        'Read message in the app',
+        link,
+      );
+      emails.push({ to: emp.email, subject: `Message from ${sender}: ${subject}`, ...m });
+    } catch (e) {
+      console.warn('[notify] could not notify employee of message:', e instanceof Error ? e.message : e);
+    }
+  }
+  queueEmails(emails);
+}

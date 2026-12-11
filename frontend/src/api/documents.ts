@@ -63,6 +63,10 @@ export const documentsApi = {
     api.get<DocumentDashboardResponse>('/api/documents', { params: { includeInactive } }).then(r => r.data),
   my: () =>
     api.get<{ items: DocumentItem[]; today: string }>('/api/documents/my').then(r => r.data),
+  updateMyRenewal: (
+    docKey: string,
+    payload: { renewalStatus: RenewalStatus; renewalReference?: string | null },
+  ) => api.put<{ ok: boolean; item: DocumentItem | null }>(`/api/documents/my/${encodeURIComponent(docKey)}`, payload).then(r => r.data),
   update: (
     employeeId: string,
     docKey: string,

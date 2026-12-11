@@ -9,6 +9,7 @@ import type { LabourWeek, LabourWeekDetail, LabourLimits, HoursRow, ContractorRo
 import LabourReport from './LabourReport';
 import LabourRosterCheck from './LabourRosterCheck';
 import LabourForecast from './LabourForecast';
+import LabourDeptSwitches from './LabourDeptSwitches';
 
 const n0 = (n: number) => n.toLocaleString('en-CA', { maximumFractionDigits: 0 });
 const n1 = (n: number) => n.toLocaleString('en-CA', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -375,7 +376,7 @@ export default function LabourPage() {
   const [detail, setDetail] = useState<LabourWeekDetail | null>(null);
   // Bumped after every reload of the weeks, so the open week is fetched again (an upload can change it).
   const [version, setVersion] = useState(0);
-  const [view, setView] = useState<'weekly' | 'report' | 'forecast' | 'roster'>('weekly');
+  const [view, setView] = useState<'weekly' | 'report' | 'forecast' | 'roster' | 'switches'>('weekly');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -417,16 +418,20 @@ export default function LabourPage() {
       {uploadOpen && canEdit && <UploadPanel weeks={weeks} onSaved={f => loadWeeks(f)} />}
       {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">{error}</div>}
 
-      {!loading && weeks.length === 0 ? (
+      <div className="flex flex-wrap rounded-xl overflow-hidden border border-gray-200 w-fit text-sm font-semibold print:hidden">
+        <button className={`px-4 py-2 ${view === 'weekly' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('weekly')}>Weekly audit</button>
+        <button className={`px-4 py-2 ${view === 'report' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('report')}>Year-over-year report</button>
+        <button className={`px-4 py-2 ${view === 'forecast' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('forecast')}>Manpower forecast</button>
+        <button className={`px-4 py-2 ${view === 'roster' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('roster')}>Roster check</button>
+        <button className={`px-4 py-2 ${view === 'switches' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('switches')}>Dept switches &amp; QR</button>
+      </div>
+
+      {view === 'switches' ? (
+        <LabourDeptSwitches canEdit={canEdit} />
+      ) : !loading && weeks.length === 0 ? (
         <div className="card p-10 text-center text-sm text-gray-500">No weeks uploaded yet. {canEdit ? 'Upload the TA 100 hours, the contractor hours and the stems above to get started.' : 'An administrator with Labour access can upload the weekly data.'}</div>
       ) : (
         <>
-          <div className="flex rounded-xl overflow-hidden border border-gray-200 w-fit text-sm font-semibold print:hidden">
-            <button className={`px-4 py-2 ${view === 'weekly' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('weekly')}>Weekly audit</button>
-            <button className={`px-4 py-2 ${view === 'report' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('report')}>Year-over-year report</button>
-            <button className={`px-4 py-2 ${view === 'forecast' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('forecast')}>Manpower forecast</button>
-            <button className={`px-4 py-2 ${view === 'roster' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`} onClick={() => setView('roster')}>Roster check</button>
-          </div>
           {view === 'roster' ? <LabourRosterCheck weeks={weeks} canEdit={canEdit} onChanged={() => loadWeeks()} /> : <>
           <div className="card p-3 md:p-4 flex flex-wrap items-center gap-3 print:hidden">
             {view === 'weekly' && <>

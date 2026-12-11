@@ -26,11 +26,19 @@ import VacationPayPage from './components/VacationPayPage';
 import { ForcePinChange } from './components/PinRecovery';
 import PhotoRequired from './components/PhotoRequired';
 import { Flower2 } from 'lucide-react';
-import type { ApplyBlock } from './types';
+import type { ApplyBlock, Department } from './types';
+import { DEPARTMENTS } from './types';
 import FormsPage from './components/FormsPage';
 import type { PortalSection, FormKind } from './components/EmployeePortal';
 
 const LEAVE_PARTS: Tab[] = ['block-capacity', 'away-today', 'season-blocks', 'no-leave'];
+
+function parseQrDeptHash(hash: string): Department | null {
+  const m = (hash || '').match(/^#switch-dept=([A-Z0-9_]+)$/i);
+  if (!m) return null;
+  const code = m[1].toUpperCase() as Department;
+  return (DEPARTMENTS as string[]).includes(code) || code === 'LOGISTICS' ? code : null;
+}
 
 /** HR: the Leaves card. The leave counts at the top and the dashboard-style leave cards share one load. */
 function LeavesHub({ tab, onGo }: { tab: Tab; onGo: (t: Tab) => void }) {
@@ -48,7 +56,16 @@ function LeavesHub({ tab, onGo }: { tab: Tab; onGo: (t: Tab) => void }) {
 function MainApp() {
   const { user, isAdmin, can, loading } = useAuth();
 
+  const [qrDept, setQrDept] = useState<Department | null>(() => parseQrDeptHash(window.location.hash));
+  const clearQrDept = () => {
+    setQrDept(null);
+    if (window.location.hash.startsWith('#switch-dept=')) {
+      window.history.replaceState({}, '', window.location.pathname + window.location.search);
+    }
+  };
+
   const [tab, setTab] = useState<Tab>(() => {
+    if (parseQrDeptHash(window.location.hash)) return 'switch-dept';
     if (window.location.hash === '#apply' || window.location.hash === '#leave-form') {
       return 'leave-form';
     }
@@ -64,15 +81,16 @@ function MainApp() {
 
   // Employees: My Profile, My Leave, My Loan and My Vacation Pay are cards on My Dashboard; each has its own tab so a
   // notification can open the right card.
-  const SECTION_OF: Partial<Record<Tab, PortalSection>> = { profile: 'profile', 'my-leave': 'leave', loan: 'loan', 'vacation-pay': 'vacation', 'my-messages': 'messages', 'my-forms': 'forms', 'my-policy': 'policy' };
-  const TAB_OF: Record<PortalSection, Tab> = { profile: 'profile', leave: 'my-leave', loan: 'loan', vacation: 'vacation-pay', messages: 'my-messages', forms: 'my-forms', policy: 'my-policy' };
+  const SECTION_OF: Partial<Record<Tab, PortalSection>> = { profile: 'profile', 'my-leave': 'leave', loan: 'loan', 'vacation-pay': 'vacation', 'my-messages': 'messages', 'my-forms': 'forms', 'my-policy': 'policy', 'switch-dept': 'switch-dept' };
+  const TAB_OF: Record<PortalSection, Tab> = { profile: 'profile', leave: 'my-leave', loan: 'loan', vacation: 'vacation-pay', messages: 'my-messages', forms: 'my-forms', policy: 'my-policy', 'switch-dept': 'switch-dept' };
 
   // When user logs in or role is resolved, ensure default tab matches role
   useEffect(() => {
-    if (user && !isAdmin && tab === 'dashboard') {
-      setTab('employee-portal');
+    if (user && !isAdmin) {
+      if (qrDept) setTab('switch-dept');
+      else if (tab === 'dashboard') setTab('employee-portal');
     }
-  }, [user, isAdmin]);
+  }, [user, isAdmin, qrDept]);
 
   // An administrator with limited access who lands on a screen they cannot open goes back to the dashboard.
   useEffect(() => {
@@ -82,6 +100,12 @@ function MainApp() {
 
   useEffect(() => {
     const handleHash = () => {
+      const d = parseQrDeptHash(window.location.hash);
+      if (d) {
+        setQrDept(d);
+        setTab('switch-dept');
+        return;
+      }
       if (window.location.hash === '#apply' || window.location.hash === '#leave-form') {
         setTab('leave-form');
       }
@@ -102,7 +126,7 @@ function MainApp() {
   }
 
   if (!user) {
-    return <LoginScreen />;
+    return <LoginScreen qrDepartment={qrDept} />;
   }
   if (user.mustChangePin) return <ForcePinChange />;
   // Every profile, employees and HR administrators alike, needs a picture; anyone without one adds it before using the app.
@@ -117,6 +141,8 @@ function MainApp() {
               open={SECTION_OF[tab] ?? null}
               onOpen={s => setTab(s ? TAB_OF[s] : 'employee-portal')}
               onOpenForm={openForm}
+              qrDepartment={qrDept}
+              onClearQr={clearQrDept}
             />
           )}
           {(tab === 'forms' || tab === 'leave-form') && (

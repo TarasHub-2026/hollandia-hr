@@ -222,7 +222,7 @@ export default function DocumentCompliancePage() {
 
       {/* Automation info bar */}
       <div className="rounded-lg bg-brand-50 border border-brand-200 px-4 py-2.5 text-xs text-brand-900 flex flex-wrap items-center gap-x-4 gap-y-1 print:hidden">
-        <span><strong>Automated alerts active:</strong> Weekly HR digest every Monday morning + employee reminders at 90d, 60d, 30d &amp; expiry (paused automatically once marked <em>Renewal Started</em> or <em>Submitted</em>).</span>
+        <span><strong>Automated alerts active:</strong> Weekly HR digest every Monday morning + employee reminders at 90d, 60d, 30d &amp; expiry, repeating weekly while expired if Renewal Status is not filled in (paused automatically once marked <em>Renewal Started</em> or <em>Submitted</em>).</span>
         {data?.lastDigestAt && <span className="ml-auto text-brand-700">Last HR digest: {new Date(data.lastDigestAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })}</span>}
       </div>
 

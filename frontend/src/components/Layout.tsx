@@ -10,7 +10,7 @@ import { useCommsSummary } from '../api/comms';
 import { AREAS, HUB_OF, tabAllowed, AdminCountsProvider } from './AdminHub';
 export { TAB_AREA } from './AdminHub';
 
-export type Tab = 'dashboard' | 'employee-portal' | 'new-request' | 'leave-form' | 'employees' | 'requests' | 'policy' | 'profile' | 'leave-summary' | 'audit-log' | 'backups' | 'admin-access' | 'loan' | 'vacation-pay' | 'messages' | 'forms' | 'my-leave' | 'my-messages' | 'my-forms' | 'my-policy'
+export type Tab = 'dashboard' | 'employee-portal' | 'new-request' | 'leave-form' | 'employees' | 'requests' | 'policy' | 'profile' | 'leave-summary' | 'audit-log' | 'backups' | 'admin-access' | 'loan' | 'vacation-pay' | 'messages' | 'forms' | 'my-leave' | 'my-messages' | 'my-forms' | 'my-policy' | 'switch-dept'
   // HR Administrator: dashboard cards and their parts
   | 'company' | 'departments' | 'documents' | 'leaves' | 'paid-sick' | 'block-capacity' | 'away-today' | 'season-blocks' | 'no-leave' | 'loan-form' | 'admin' | 'labour';
 
@@ -28,7 +28,7 @@ const EMPLOYEE_NAV: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'policy',          label: 'Policy Rules',        icon: <BookOpen size={18} /> },
 ];
 /** The employee menu item that is lit for a given screen (the dashboard cards light My Dashboard, the leave form lights Forms). */
-const EMPLOYEE_MENU_OF: Partial<Record<Tab, Tab>> = { dashboard: 'employee-portal', profile: 'employee-portal', 'my-leave': 'employee-portal', loan: 'employee-portal', 'vacation-pay': 'employee-portal', 'my-messages': 'employee-portal', 'my-forms': 'employee-portal', 'my-policy': 'employee-portal', 'leave-form': 'forms' };
+const EMPLOYEE_MENU_OF: Partial<Record<Tab, Tab>> = { dashboard: 'employee-portal', profile: 'employee-portal', 'my-leave': 'employee-portal', loan: 'employee-portal', 'vacation-pay': 'employee-portal', 'my-messages': 'employee-portal', 'my-forms': 'employee-portal', 'my-policy': 'employee-portal', 'switch-dept': 'employee-portal', 'leave-form': 'forms' };
 
 // HR Administrators: the menu matches the dashboard cards. Screens inside a card (All Requests, Audit Log, ...) light that card.
 const ADMIN_NAV: { id: Tab; label: string; icon: React.ReactNode }[] = [
@@ -121,7 +121,7 @@ export default function Layout({ activeTab, onTabChange, children }: LayoutProps
         )}
       </aside>
       {isAdmin && <ToastStack toasts={toasts} dismiss={dismiss} onReview={(action) => go(action === 'LOAN_APPLICATION' || action === 'LOAN_EDIT' ? 'loan' : action === 'VACATION_PAY_REQUEST' ? 'vacation-pay' : action === 'MESSAGE_REPLY' || action === 'LEAVE_START_REMINDER' || action === 'HR_ANNOUNCEMENT' ? 'messages' : 'requests')} />}
-      {!isAdmin && <NoticeToasts toasts={noticeToasts} dismiss={dismissNotice} onView={(kind) => { const a = areaOf(kind); go(a === 'messages' ? 'messages' : a === 'loan' ? 'loan' : a === 'vacation' ? 'vacation-pay' : a === 'leave' ? 'my-leave' : 'employee-portal'); }} />}
+      {!isAdmin && <NoticeToasts toasts={noticeToasts} dismiss={dismissNotice} onView={(kind) => { const a = areaOf(kind); go(a === 'profile' ? 'profile' : a === 'messages' ? 'messages' : a === 'loan' ? 'loan' : a === 'vacation' ? 'vacation-pay' : a === 'leave' ? 'my-leave' : 'employee-portal'); }} />}
       <main className='flex-1 min-w-0 overflow-x-hidden flex flex-col'>
         {limited && (
           <div className='bg-blue-50 border-b border-blue-200 text-blue-900 text-xs px-4 py-2 flex items-start gap-2'>

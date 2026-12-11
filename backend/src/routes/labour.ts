@@ -8,8 +8,50 @@ import { PRIMARY_ADMIN_ID } from './adminAccess';
 import { resolvePermissions } from '../services/adminPermissions';
 import { isoYear, leaveWeeks } from '../services/labourLeave';
 import type { LeaveRow } from '../services/labourLeave';
-import { DEPARTMENT_LABELS } from '../types/index';
+import { DEPARTMENTS, DEPARTMENT_LABELS } from '../types/index';
 import type { Department } from '../types/index';
+
+const TZ = 'America/Vancouver';
+const todayInBC = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+function isoWeekParts(isoDate: string): { year: number; week: number } {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + 4 - (dt.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((dt.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return { year: dt.getUTCFullYear(), week };
+}
+const VALID_SWITCH_DEPTS = new Set<string>([...DEPARTMENTS, 'LOGISTICS']);
+const isValidDept = (v: unknown): v is Department => typeof v === 'string' && VALID_SWITCH_DEPTS.has(v);
+const deptName = (d: string) => DEPARTMENT_LABELS[d as Department] || d;
+const minutesBetween = (a: string, b: string) => Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000));
+
+interface SwitchDbRow {
+  id: string; employee_id: string; from_department: string; to_department: string;
+  switched_at: string; ended_at: string | null; work_date: string; year: number; week: number;
+  source: string; note: string | null;
+}
+function formatSwitch(r: SwitchDbRow, today: string, nowIso: string) {
+  const isOpen = !r.ended_at && r.work_date === today;
+  const durationMinutes = r.ended_at ? minutesBetween(r.switched_at, r.ended_at) : isOpen ? minutesBetween(r.switched_at, nowIso) : null;
+  return {
+    id: r.id,
+    employeeId: r.employee_id,
+    fromDepartment: r.from_department,
+    fromDepartmentLabel: deptName(r.from_department),
+    toDepartment: r.to_department,
+    toDepartmentLabel: deptName(r.to_department),
+    switchedAt: r.switched_at,
+    endedAt: r.ended_at,
+    workDate: r.work_date,
+    year: r.year,
+    week: r.week,
+    source: r.source === 'QR' ? 'QR' : 'MANUAL',
+    note: r.note,
+    active: isOpen,
+    durationMinutes,
+  };
+}
 
 /**
  * Labour Time Efficiency: each week HR uploads the TA 100 hours and the contractor hours and enters the stems
@@ -18,6 +60,109 @@ import type { Department } from '../types/index';
  * Access is controlled per administrator via Admin Access (the 'labour' permission area: none / view / edit).
  */
 const router = Router();
+
+// ── Employee self-service: Department Switches (QR code or manual) ─────────
+
+// GET /api/labour/my-switches
+router.get('/my-switches', requireAuth, (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  if (!auth) { res.status(401).json({ error: 'Not signed in' }); return; }
+  const emp = db.prepare(`SELECT id, name, department, role FROM employees WHERE id = ?`).get(auth.id) as { id: string; name: string; department: string; role: string } | undefined;
+  if (!emp) { res.status(404).json({ error: 'Employee not found' }); return; }
+
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const rows = db.prepare(`SELECT * FROM labour_dept_switches WHERE employee_id = ? ORDER BY switched_at DESC LIMIT 40`).all(auth.id) as SwitchDbRow[];
+  const formatted = rows.map(r => formatSwitch(r, today, nowIso));
+  const todaySwitches = formatted.filter(r => r.workDate === today);
+  const activeSwitch = todaySwitches.find(r => r.active) || null;
+  const currentDepartment = activeSwitch ? activeSwitch.toDepartment : emp.department;
+
+  res.json({
+    today,
+    homeDepartment: emp.department,
+    homeDepartmentLabel: deptName(emp.department),
+    currentDepartment,
+    currentDepartmentLabel: deptName(currentDepartment),
+    activeSwitch,
+    todaySwitches,
+    recentSwitches: formatted,
+  });
+});
+
+// POST /api/labour/my-switches  { toDepartment, source?: 'QR' | 'MANUAL', note?: string }
+router.post('/my-switches', requireAuth, (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  if (!auth) { res.status(401).json({ error: 'Not signed in' }); return; }
+  if (auth.role === 'ADMIN') { res.status(403).json({ error: 'Department switch check-in is for employee accounts.' }); return; }
+  const emp = db.prepare(`SELECT id, name, department FROM employees WHERE id = ?`).get(auth.id) as { id: string; name: string; department: string } | undefined;
+  if (!emp) { res.status(404).json({ error: 'Employee not found' }); return; }
+
+  const toDepartment = req.body?.toDepartment;
+  if (!isValidDept(toDepartment)) { res.status(400).json({ error: 'Choose a valid department.' }); return; }
+  const source = req.body?.source === 'QR' ? 'QR' : 'MANUAL';
+  const note = String(req.body?.note ?? '').trim().slice(0, 200) || null;
+
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const { year, week } = isoWeekParts(today);
+
+  const open = db.prepare(`SELECT * FROM labour_dept_switches WHERE employee_id = ? AND work_date = ? AND ended_at IS NULL ORDER BY switched_at DESC LIMIT 1`).get(auth.id, today) as SwitchDbRow | undefined;
+  const fromDepartment = open ? open.to_department : emp.department;
+
+  if (fromDepartment === toDepartment) {
+    res.status(400).json({ error: `You are already working in ${deptName(toDepartment)}.` });
+    return;
+  }
+
+  // Returning to home department closes the away stint and records the return timestamp (ended_at = now so no open away stint remains).
+  const returningHome = toDepartment === emp.department;
+  const id = crypto.randomUUID();
+  db.transaction(() => {
+    if (open) {
+      db.prepare(`UPDATE labour_dept_switches SET ended_at = ? WHERE id = ?`).run(nowIso, open.id);
+    }
+    db.prepare(`INSERT INTO labour_dept_switches (id, employee_id, from_department, to_department, switched_at, ended_at, work_date, year, week, source, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, auth.id, fromDepartment, toDepartment, nowIso, returningHome ? nowIso : null, today, year, week, source, note);
+  })();
+
+  logAudit(req, 'LABOUR_DEPT_SWITCH', {
+    targetType: 'labour',
+    targetId: id,
+    targetName: emp.name,
+    details: `${deptName(fromDepartment)} → ${deptName(toDepartment)} (${source})${note ? ` · ${note}` : ''}`,
+  });
+
+  const saved = db.prepare(`SELECT * FROM labour_dept_switches WHERE id = ?`).get(id) as SwitchDbRow;
+  res.status(201).json({
+    ok: true,
+    item: formatSwitch(saved, today, nowIso),
+    currentDepartment: toDepartment,
+    currentDepartmentLabel: deptName(toDepartment),
+    returningHome,
+  });
+});
+
+// POST /api/labour/my-switches/end  (closes any open department switch when ending shift)
+router.post('/my-switches/end', requireAuth, (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  if (!auth) { res.status(401).json({ error: 'Not signed in' }); return; }
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const open = db.prepare(`SELECT * FROM labour_dept_switches WHERE employee_id = ? AND work_date = ? AND ended_at IS NULL ORDER BY switched_at DESC LIMIT 1`).get(auth.id, today) as SwitchDbRow | undefined;
+  if (!open) { res.json({ ok: true, ended: false }); return; }
+  db.prepare(`UPDATE labour_dept_switches SET ended_at = ? WHERE id = ?`).run(nowIso, open.id);
+  const emp = db.prepare(`SELECT name FROM employees WHERE id = ?`).get(auth.id) as { name?: string } | undefined;
+  logAudit(req, 'LABOUR_DEPT_SWITCH_END', {
+    targetType: 'labour',
+    targetId: open.id,
+    targetName: emp?.name || auth.id,
+    details: `Ended stint in ${deptName(open.to_department)} (${minutesBetween(open.switched_at, nowIso)} min)`,
+  });
+  res.json({ ok: true, ended: true, durationMinutes: minutesBetween(open.switched_at, nowIso) });
+});
+
 router.use(requireAuth, requireAdmin, (req: Request, res: Response, next) => {
   const id = getAuth(req)?.id;
   const row = id ? (db.prepare(`SELECT id, role, email, admin_permissions FROM employees WHERE id = ?`).get(id) as { id: string; role: string; email: string | null; admin_permissions: string | null } | undefined) : undefined;
@@ -513,6 +658,102 @@ router.delete('/notes/:id', (req: Request, res: Response) => {
   if (!n) { res.status(404).json({ error: 'Note not found.' }); return; }
   db.prepare(`DELETE FROM labour_notes WHERE id = ?`).run(req.params.id);
   logAudit(req, 'LABOUR_NOTE_DELETE', { targetType: 'labour', targetName: `Employee ${n.code}`, details: `${n.year} wk ${n.week}` });
+  res.json({ ok: true });
+});
+
+// ── Department switches (HR view for Labour Efficiency) ────────────────────
+
+// GET /api/labour/dept-switches?from=YYYY-MM-DD&to=YYYY-MM-DD&department=WAREHOUSE
+router.get('/dept-switches', (req: Request, res: Response) => {
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const from = typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : null;
+  const to = typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : null;
+  const year = int(req.query.year, 2000, 2100);
+  const week = int(req.query.week, 1, 53);
+  const dept = isValidDept(req.query.department) ? req.query.department : null;
+
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (from) { where.push(`s.work_date >= ?`); params.push(from); }
+  if (to) { where.push(`s.work_date <= ?`); params.push(to); }
+  if (year && week) { where.push(`s.year = ? AND s.week = ?`); params.push(year, week); }
+  if (dept) { where.push(`(s.from_department = ? OR s.to_department = ?)`); params.push(dept, dept); }
+
+  const sql = `
+    SELECT s.*, e.name AS employee_name, e.employee_number, e.department AS home_department
+    FROM labour_dept_switches s
+    JOIN employees e ON e.id = s.employee_id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY s.switched_at DESC
+    LIMIT 500
+  `;
+  const rows = db.prepare(sql).all(...params) as (SwitchDbRow & { employee_name: string; employee_number: string | null; home_department: string })[];
+  const switches = rows.map(r => ({
+    ...formatSwitch(r, today, nowIso),
+    employeeName: r.employee_name,
+    employeeNumber: r.employee_number || '',
+    homeDepartment: r.home_department,
+    homeDepartmentLabel: deptName(r.home_department),
+  }));
+
+  // Active switches right now (today, open stint)
+  const activeRows = db.prepare(`
+    SELECT s.*, e.name AS employee_name, e.employee_number, e.department AS home_department
+    FROM labour_dept_switches s
+    JOIN employees e ON e.id = s.employee_id
+    WHERE s.work_date = ? AND s.ended_at IS NULL
+    ORDER BY s.switched_at DESC
+  `).all(today) as (SwitchDbRow & { employee_name: string; employee_number: string | null; home_department: string })[];
+  const activeNow = activeRows.map(r => ({
+    ...formatSwitch(r, today, nowIso),
+    employeeName: r.employee_name,
+    employeeNumber: r.employee_number || '',
+    homeDepartment: r.home_department,
+    homeDepartmentLabel: deptName(r.home_department),
+  }));
+
+  // Aggregate hours/switches per target department & per (from -> to) flow
+  const byDeptMap = new Map<string, { department: string; label: string; switchesIn: number; switchesOut: number; minutesIn: number; uniqueEmployees: Set<string> }>();
+  const ensureDept = (code: string) => {
+    let d = byDeptMap.get(code);
+    if (!d) { d = { department: code, label: deptName(code), switchesIn: 0, switchesOut: 0, minutesIn: 0, uniqueEmployees: new Set() }; byDeptMap.set(code, d); }
+    return d;
+  };
+  const flowMap = new Map<string, { from: string; fromLabel: string; to: string; toLabel: string; count: number; minutes: number }>();
+
+  for (const s of switches) {
+    const toD = ensureDept(s.toDepartment);
+    toD.switchesIn++;
+    toD.uniqueEmployees.add(s.employeeId);
+    if (s.durationMinutes != null) toD.minutesIn += s.durationMinutes;
+    const fromD = ensureDept(s.fromDepartment);
+    fromD.switchesOut++;
+
+    const fk = `${s.fromDepartment}->${s.toDepartment}`;
+    const fl = flowMap.get(fk) || { from: s.fromDepartment, fromLabel: s.fromDepartmentLabel, to: s.toDepartment, toLabel: s.toDepartmentLabel, count: 0, minutes: 0 };
+    fl.count++;
+    if (s.durationMinutes != null) fl.minutes += s.durationMinutes;
+    flowMap.set(fk, fl);
+  }
+
+  const byDepartment = [...byDeptMap.values()]
+    .map(d => ({ department: d.department, label: d.label, switchesIn: d.switchesIn, switchesOut: d.switchesOut, hoursIn: r2(d.minutesIn / 60), uniqueEmployees: d.uniqueEmployees.size }))
+    .sort((a, b) => b.switchesIn - a.switchesIn || a.label.localeCompare(b.label));
+
+  const flows = [...flowMap.values()]
+    .map(f => ({ ...f, hours: r2(f.minutes / 60) }))
+    .sort((a, b) => b.count - a.count);
+
+  res.json({ today, switches, activeNow, byDepartment, flows });
+});
+
+// DELETE /api/labour/dept-switches/:id
+router.delete('/dept-switches/:id', (req: Request, res: Response) => {
+  const row = db.prepare(`SELECT s.id, s.from_department, s.to_department, s.work_date, e.name FROM labour_dept_switches s JOIN employees e ON e.id = s.employee_id WHERE s.id = ?`).get(req.params.id) as { id: string; from_department: string; to_department: string; work_date: string; name: string } | undefined;
+  if (!row) { res.status(404).json({ error: 'Department switch record not found.' }); return; }
+  db.prepare(`DELETE FROM labour_dept_switches WHERE id = ?`).run(row.id);
+  logAudit(req, 'LABOUR_DEPT_SWITCH_DELETE', { targetType: 'labour', targetId: row.id, targetName: row.name, details: `${row.work_date}: ${deptName(row.from_department)} → ${deptName(row.to_department)}` });
   res.json({ ok: true });
 });
 

@@ -14,8 +14,9 @@ import {
  *     Emails all HR admins + sends an HR push notification summarizing expired, critical, urgent, and missing documents.
  *  2. Daily Employee Reminders (every day after 7:00 AM BC time):
  *     Sends an in-app notice, push notification, and email to active employees when a document hits a reminder milestone
- *     (e.g. 90d, 60d, 30d, or expired) and is not already marked "In Progress" or "Submitted" by HR.
- *     Each (employee, document, expiry date, stage) is sent at most once.
+ *     (90d, 60d, 30d, 14d, or expired) and its renewal status has not been marked "In Progress" or "Submitted".
+ *     Pre-expiry milestones are sent once per (employee, document, expiry date, stage).
+ *     Expired documents without a renewal status repeat automatically once per ISO week until the renewal status or new expiry date is filled in.
  */
 
 const TZ = 'America/Vancouver';
@@ -82,15 +83,22 @@ export function loadAllDocumentItems(includeInactive = false, today = todayInBC(
 
 /** Sends an immediate in-app + push + email reminder to one employee about a document. */
 export async function sendEmployeeDocReminder(item: DocumentItem): Promise<{ emailed: boolean }> {
+  const isExpired = !!item.expiryDate && item.daysLeft !== null && item.daysLeft < 0;
   const when = item.expiryDate
-    ? item.daysLeft !== null && item.daysLeft < 0
-      ? `expired ${-item.daysLeft} day${-item.daysLeft === 1 ? '' : 's'} ago (${fmtDate(item.expiryDate)})`
+    ? isExpired
+      ? `expired ${-item.daysLeft!} day${-item.daysLeft! === 1 ? '' : 's'} ago (${fmtDate(item.expiryDate)})`
       : item.daysLeft === 0
         ? `expires today (${fmtDate(item.expiryDate)})`
         : `expires in ${item.daysLeft} day${item.daysLeft === 1 ? '' : 's'} (${fmtDate(item.expiryDate)})`
     : 'is missing an expiry date on file';
-  const title = item.expiryDate ? `${item.docLabel} expiry reminder` : `Please update your ${item.docLabel}`;
-  const base = `Your ${item.docLabel} ${when}. Please bring or send the renewed copy to HR and update the date in My Profile.`;
+  const title = isExpired
+    ? `Action required: ${item.docLabel} expired`
+    : item.expiryDate
+      ? `${item.docLabel} expiry reminder`
+      : `Please update your ${item.docLabel}`;
+  const base = isExpired
+    ? `Your ${item.docLabel} ${when} and no renewal status has been recorded yet. Please open My Profile to update your Renewal Status and Application / LMIA Reference #, or enter the new expiry date once renewed and send a copy to HR.`
+    : `Your ${item.docLabel} ${when}. Please open My Profile to update your Renewal Status and Application / LMIA Reference # if you have started renewing, or bring/send the renewed copy to HR and update the date.`;
   const now = new Date().toISOString();
 
   db.prepare(`INSERT INTO employee_notices (id, employee_id, kind, title, message, leave_request_id, created_at) VALUES (?, ?, 'DOCUMENT_EXPIRY', ?, ?, NULL, ?)`)
@@ -104,6 +112,7 @@ export async function sendEmployeeDocReminder(item: DocumentItem): Promise<{ ema
       ['Document', item.docLabel],
       ...(item.docNumber ? [['Document #', item.docNumber] as [string, string]] : []),
       ['Expiry date', item.expiryDate ? fmtDate(item.expiryDate) : 'Missing'],
+      ['Renewal status', item.renewalStatus === 'IN_PROGRESS' ? 'Renewal Started' : item.renewalStatus === 'SUBMITTED' ? 'Submitted / Maintained Status' : 'Not filled in'],
     ];
     const m = layout(title, rows, `Hi ${firstName(item.employeeName)}, ${base}`, 'Open My Profile', link);
     emailed = await sendMail({ to: item.email, subject: title, ...m });
@@ -159,9 +168,11 @@ export function sendHrDocumentDigest(opts: { force?: boolean } = {}): { sent: bo
   return { sent: true, summary };
 }
 
-/** Runs daily employee reminders for documents hitting a milestone (90d/60d/30d/expired), skipping documents already in renewal. */
+/** Runs daily employee reminders for documents hitting a milestone (90d/60d/30d/14d/expired), skipping documents already in renewal.
+ *  Expired documents without a filled renewal status repeat weekly (EXPIRED:<ISO-week>) until updated. */
 export async function runEmployeeDocumentReminders(): Promise<number> {
   const today = todayInBC();
+  const weekKey = isoWeekKey(today);
   const items = loadAllDocumentItems(false, today);
   const check = db.prepare(`SELECT 1 FROM document_reminders_sent WHERE kind = 'EMPLOYEE' AND employee_id = ? AND doc_key = ? AND expiry_date = ? AND stage = ?`);
   const record = db.prepare(`INSERT INTO document_reminders_sent (id, kind, employee_id, doc_key, expiry_date, stage, sent_at) VALUES (?, 'EMPLOYEE', ?, ?, ?, ?, ?)`);
@@ -170,13 +181,16 @@ export async function runEmployeeDocumentReminders(): Promise<number> {
   for (const item of items) {
     if (!item.expiryDate || item.renewalStatus !== 'VALID') continue;
     // Employee reminders fire at 90d, 60d, 30d, 14d, or EXPIRED (keep 180d/120d for HR planning so employees aren't alerted too early).
-    const stage = reminderStageFor(item.docCategory, item.daysLeft);
-    if (!stage || stage === '180d' || stage === '120d') continue;
+    const baseStage = reminderStageFor(item.docCategory, item.daysLeft);
+    if (!baseStage || baseStage === '180d' || baseStage === '120d') continue;
+    // Expired documents with no renewal status repeat once per ISO week until the employee or HR fills in the renewal status or new expiry date.
+    const stage = baseStage === 'EXPIRED' ? `EXPIRED:${weekKey}` : baseStage;
     if (check.get(item.employeeId, item.docKey, item.expiryDate, stage)) continue;
 
-    await sendEmployeeDocReminder(item);
+    const { emailed } = await sendEmployeeDocReminder(item);
     record.run(uuidv4(), item.employeeId, item.docKey, item.expiryDate, stage, new Date().toISOString());
     sent++;
+    if (emailed) await new Promise(r => setTimeout(r, 600));
   }
   return sent;
 }

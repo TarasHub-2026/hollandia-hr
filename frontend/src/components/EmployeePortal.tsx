@@ -2,7 +2,7 @@ import { localDate, leaveDays } from '../utils/dates';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Calendar, CheckCircle2, Clock, XCircle, AlertTriangle, RefreshCw, Ban, Printer,
-  UserCog, CalendarDays, HandCoins, Banknote, X, ChevronDown, PartyPopper, MessageSquare, FileText, BookOpen,
+  UserCog, CalendarDays, HandCoins, Banknote, X, ChevronDown, PartyPopper, MessageSquare, FileText, BookOpen, ArrowLeftRight,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCommsSummary } from '../api/comms';
@@ -24,10 +24,11 @@ import LeaveFormView from './LeaveFormView';
 import ProfilePage from './ProfilePage';
 import LoanPage from './LoanPage';
 import VacationPayPage from './VacationPayPage';
-import type { DateChange } from '../types';
+import DepartmentSwitchCard from './DepartmentSwitchCard';
+import type { DateChange, Department } from '../types';
 
 /** The cards on My Dashboard. */
-export type PortalSection = 'profile' | 'leave' | 'loan' | 'vacation' | 'messages' | 'forms' | 'policy';
+export type PortalSection = 'profile' | 'leave' | 'loan' | 'vacation' | 'messages' | 'forms' | 'policy' | 'switch-dept';
 export type FormKind = 'leave' | 'loan' | 'vacation';
 
 interface Props {
@@ -36,6 +37,9 @@ interface Props {
   onOpen: (section: PortalSection | null) => void;
   /** Opens a form on the Forms page. */
   onOpenForm: (form: FormKind) => void;
+  /** Department pre-selected from scanning a department QR code. */
+  qrDepartment?: Department | null;
+  onClearQr?: () => void;
 }
 
 const money = (n: number) => `$${n.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -137,8 +141,9 @@ function MyLeaveRecords() {
   );
 }
 
-export default function EmployeePortal({ open, onOpen, onOpenForm }: Props) {
+export default function EmployeePortal({ open, onOpen, onOpenForm, qrDepartment, onClearQr }: Props) {
   const { user } = useAuth();
+  const [activeDeptLabel, setActiveDeptLabel] = useState<string | null>(null);
   const notices = useNoticeList();
   const badges = unreadByArea(notices);
   const comms = useCommsSummary(true);
@@ -169,7 +174,7 @@ export default function EmployeePortal({ open, onOpen, onOpenForm }: Props) {
   const loanPct = user.loanOriginal > 0 ? Math.round(((user.loanOriginal - user.loanRemaining) / user.loanOriginal) * 100) : 100;
 
   const cards: { id: PortalSection; title: string; Icon: typeof UserCog; tone: string; status: string; badge: number; alert?: 'red' | 'amber' | null }[] = [
-    { id: 'profile', title: 'My Profile', Icon: UserCog, tone: 'bg-sky-100 text-sky-700', badge: 0, alert: docTone,
+    { id: 'profile', title: 'My Profile', Icon: UserCog, tone: 'bg-sky-100 text-sky-700', badge: badges.profile, alert: docTone,
       status: docTone === 'red' ? 'A document needs renewal' : docTone === 'amber' ? 'Check your document dates' : 'Your details, photo and PIN' },
     { id: 'leave', title: 'My Leave', Icon: CalendarDays, tone: 'bg-emerald-100 text-emerald-700', badge: badges.leave,
       status: !leaveSummary ? '' : leaveSummary.total === 0 ? 'No leave requests yet' : `${leaveSummary.pending} pending \u00b7 ${leaveSummary.approved} approved` },
@@ -180,6 +185,8 @@ export default function EmployeePortal({ open, onOpen, onOpenForm }: Props) {
     { id: 'messages', title: 'Announcements & Messages', Icon: MessageSquare, tone: 'bg-rose-100 text-rose-700', badge: comms.newAnnouncements + comms.unreadMessages,
       status: comms.newAnnouncements + comms.unreadMessages === 0 ? 'Nothing new from HR'
         : [comms.newAnnouncements ? `${comms.newAnnouncements} new announcement${comms.newAnnouncements === 1 ? '' : 's'}` : '', comms.unreadMessages ? `${comms.unreadMessages} unread message${comms.unreadMessages === 1 ? '' : 's'}` : ''].filter(Boolean).join(' \u00b7 ') },
+    { id: 'switch-dept', title: 'Department Switch', Icon: ArrowLeftRight, tone: 'bg-cyan-100 text-cyan-700', badge: 0,
+      status: activeDeptLabel ? `Working in ${activeDeptLabel}` : 'Record when switching departments' },
     { id: 'forms', title: 'Forms', Icon: FileText, tone: 'bg-teal-100 text-teal-700', badge: 0,
       status: 'Leave, loan and vacation pay forms' },
     { id: 'policy', title: 'Policy Rules', Icon: BookOpen, tone: 'bg-slate-200 text-slate-700', badge: 0,
@@ -268,6 +275,7 @@ export default function EmployeePortal({ open, onOpen, onOpenForm }: Props) {
           )}
 
           {open === 'messages' && <MessagesPage embedded />}
+          {open === 'switch-dept' && <DepartmentSwitchCard qrDepartment={qrDepartment} onClearQr={onClearQr} onChanged={setActiveDeptLabel} />}
           {open === 'forms' && <FormsPage embedded onLeaveSubmitted={() => onOpen('leave')} />}
           {open === 'policy' && <PolicyReference embedded onApplyLoan={() => onOpenForm('loan')} />}
         </div>

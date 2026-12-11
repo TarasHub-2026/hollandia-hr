@@ -621,6 +621,24 @@ export function runMigrations(): void {
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_doc_rem_lookup ON document_reminders_sent(kind, employee_id, doc_key, expiry_date, stage)`);
 
+  // Labour Efficiency: employee department switch log (when an employee switches from one department to another via QR code or app).
+  db.exec(`CREATE TABLE IF NOT EXISTS labour_dept_switches (
+    id              TEXT PRIMARY KEY,
+    employee_id     TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    from_department TEXT NOT NULL,
+    to_department   TEXT NOT NULL,
+    switched_at     TEXT NOT NULL,
+    ended_at        TEXT,
+    work_date       TEXT NOT NULL,
+    year            INTEGER NOT NULL,
+    week            INTEGER NOT NULL,
+    source          TEXT NOT NULL DEFAULT 'MANUAL',
+    note            TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_emp ON labour_dept_switches(employee_id, work_date DESC)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_week ON labour_dept_switches(year, week)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_date ON labour_dept_switches(work_date DESC)`);
+
   // Seed default HR Administrator account if none exists
   const adminUser = db.prepare(`SELECT * FROM employees WHERE role = 'ADMIN'`).get();
   if (!adminUser) {

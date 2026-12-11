@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, X, CheckCircle2, XCircle, Ban, CalendarDays, Megaphone, MessageSquare, Cake, Award, Banknote } from 'lucide-react';
+import { Bell, X, CheckCircle2, XCircle, Ban, CalendarDays, Megaphone, MessageSquare, Cake, Award, Banknote, ShieldAlert } from 'lucide-react';
 import { leaveRequestsApi } from '../api/leaveRequests';
 import type { EmployeeNotice } from '../types';
 
@@ -9,16 +9,18 @@ const SHOW_MS = 20000;
 const isSticky = (kind: string) => kind === 'LOAN_APPROVED' || kind === 'LOAN_DENIED';
 
 /** Which part of the employee's app an update from HR belongs to. */
-export type NoticeArea = 'leave' | 'loan' | 'vacation' | 'messages' | 'greeting';
+export type NoticeArea = 'leave' | 'loan' | 'vacation' | 'messages' | 'greeting' | 'profile';
 export const areaOf = (kind: string): NoticeArea =>
-  kind.startsWith('LOAN_') ? 'loan'
+  kind === 'DOCUMENT_EXPIRY' ? 'profile'
+  : kind.startsWith('LOAN_') ? 'loan'
   : kind.startsWith('VACATION_PAY') ? 'vacation'
   : kind === 'ANNOUNCEMENT' || kind === 'MESSAGE' ? 'messages'
   : kind === 'BIRTHDAY' || kind === 'ANNIVERSARY' ? 'greeting'
   : 'leave';   // leave decisions, date changes and HR changing the dates
 
 export const kindStyle = (kind: string) =>
-  kind === 'APPROVED' || kind === 'DATE_CHANGE_APPROVED' || kind === 'LOAN_APPROVED' ? { bar: 'border-l-green-500', icon: 'bg-green-100 text-green-700', Icon: CheckCircle2 }
+  kind === 'DOCUMENT_EXPIRY' ? { bar: 'border-l-red-500', icon: 'bg-red-100 text-red-700', Icon: ShieldAlert }
+  : kind === 'APPROVED' || kind === 'DATE_CHANGE_APPROVED' || kind === 'LOAN_APPROVED' ? { bar: 'border-l-green-500', icon: 'bg-green-100 text-green-700', Icon: CheckCircle2 }
   : kind === 'DENIED' || kind === 'DATE_CHANGE_DENIED' || kind === 'LOAN_DENIED' ? { bar: 'border-l-red-500', icon: 'bg-red-100 text-red-700', Icon: XCircle }
   : kind === 'CANCELLED' ? { bar: 'border-l-gray-400', icon: 'bg-gray-200 text-gray-600', Icon: Ban }
   : kind === 'ANNOUNCEMENT' ? { bar: 'border-l-orange-500', icon: 'bg-orange-100 text-orange-600', Icon: Megaphone }
@@ -37,7 +39,7 @@ const UPDATED = 'hr-notices-updated';
 
 /** Unread updates per area, for the dashboard card badges. */
 export function unreadByArea(notices: EmployeeNotice[]): Record<NoticeArea, number> {
-  const out: Record<NoticeArea, number> = { leave: 0, loan: 0, vacation: 0, messages: 0, greeting: 0 };
+  const out: Record<NoticeArea, number> = { leave: 0, loan: 0, vacation: 0, messages: 0, greeting: 0, profile: 0 };
   notices.forEach(n => { if (!n.read) out[areaOf(n.kind)]++; });
   return out;
 }
@@ -84,8 +86,8 @@ export function useEmployeeNotices(enabled: boolean) {
   }, [enabled, dismiss]);
 
   const byArea = unreadByArea(notices);
-  // The My Dashboard menu badge counts the updates that belong on its cards (leave, loan and vacation pay).
-  return { unread: byArea.leave + byArea.loan + byArea.vacation, byArea, notices, toasts, dismiss };
+  // The My Dashboard menu badge counts the updates that belong on its cards (profile, leave, loan and vacation pay).
+  return { unread: byArea.profile + byArea.leave + byArea.loan + byArea.vacation, byArea, notices, toasts, dismiss };
 }
 
 /** The shared list of notices, kept up to date by the polling hook in the layout. */
