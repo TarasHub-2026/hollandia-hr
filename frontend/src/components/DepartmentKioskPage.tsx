@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 import {
   Camera, RefreshCw, CheckCircle2, AlertCircle, User, KeyRound, LogOut, ArrowLeftRight, Flower2, Volume2, VolumeX,
 } from 'lucide-react';
@@ -56,7 +57,7 @@ export default function DepartmentKioskPage({ department, onExit }: Props) {
   const [mode, setMode] = useState<'SWITCH' | 'END_SHIFT'>('SWITCH');
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [sound, setSound] = useState(true);
-  const [camStatus, setCamStatus] = useState<'starting' | 'ready' | 'no-detector' | 'error'>('starting');
+  const [camStatus, setCamStatus] = useState<'starting' | 'ready' | 'error'>('starting');
   const [camError, setCamError] = useState('');
   const [flash, setFlash] = useState<{ ok: boolean; title: string; subtitle: string; photo?: string | null } | null>(null);
 
@@ -153,7 +154,7 @@ export default function DepartmentKioskPage({ department, onExit }: Props) {
     }
   }, [token, handleScanResult, showFlash]);
 
-  // Camera + native BarcodeDetector loop
+  // Camera + QR scanning loop (uses native BarcodeDetector on Chrome/Edge, automatic jsQR canvas fallback on iPad/Safari)
   useEffect(() => {
     if (!token || authError) return;
     let cancelled = false;
@@ -176,19 +177,31 @@ export default function DepartmentKioskPage({ department, onExit }: Props) {
           video.srcObject = stream;
           await video.play();
         }
-        if (!Detector) {
-          setCamStatus('no-detector');
-          return;
-        }
-        const detector = new Detector({ formats: ['qr_code'] });
+
+        const detector = Detector ? new Detector({ formats: ['qr_code'] }) : null;
+        const canvas = detector ? null : document.createElement('canvas');
+        const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+
         setCamStatus('ready');
         const tick = async () => {
           if (cancelled) return;
-          if (videoRef.current && videoRef.current.readyState >= 2 && !busyRef.current) {
+          const v = videoRef.current;
+          if (v && v.readyState >= 2 && v.videoWidth > 0 && !busyRef.current) {
             try {
-              const codes = await detector.detect(videoRef.current);
-              const hit = codes.find(c => c.rawValue && c.rawValue.trim());
-              if (hit?.rawValue) void submitBadge(hit.rawValue);
+              if (detector) {
+                const codes = await detector.detect(v);
+                const hit = codes.find(c => c.rawValue && c.rawValue.trim());
+                if (hit?.rawValue) void submitBadge(hit.rawValue);
+              } else if (canvas && ctx) {
+                const scale = Math.min(1, 640 / v.videoWidth);
+                const w = Math.round(v.videoWidth * scale);
+                const h = Math.round(v.videoHeight * scale);
+                if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+                ctx.drawImage(v, 0, 0, w, h);
+                const img = ctx.getImageData(0, 0, w, h);
+                const decoded = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+                if (decoded?.data) void submitBadge(decoded.data);
+              }
             } catch { /* ignore transient frame errors */ }
           }
           timer = window.setTimeout(tick, 250);
@@ -331,7 +344,7 @@ export default function DepartmentKioskPage({ department, onExit }: Props) {
 
             {/* Camera viewport */}
             <div className="relative rounded-2xl overflow-hidden bg-black border-2 border-slate-800 aspect-[4/3] flex items-center justify-center">
-              <video ref={videoRef} playsInline muted className={`w-full h-full object-cover ${facing === 'user' ? 'scale-x-[-1]' : ''}`} />
+              <video ref={videoRef} autoPlay playsInline muted className={`w-full h-full object-cover ${facing === 'user' ? 'scale-x-[-1]' : ''}`} />
 
               {/* Scanning guide frame */}
               {camStatus === 'ready' && (
@@ -340,12 +353,6 @@ export default function DepartmentKioskPage({ department, onExit }: Props) {
                   <p className="mt-4 px-4 py-1.5 rounded-full bg-black/70 text-xs sm:text-sm font-semibold text-white">
                     Hold your Employee Badge QR inside the frame
                   </p>
-                </div>
-              )}
-
-              {camStatus === 'no-detector' && (
-                <div className="absolute inset-x-4 bottom-4 rounded-xl bg-amber-950/90 border border-amber-500/50 p-3 text-xs text-amber-100 text-center">
-                  Camera QR auto-detection requires <strong>Chrome or Edge</strong> on this tablet. You can still scan with a <strong>USB/Bluetooth QR scanner</strong> or tap <strong>Employee # + PIN</strong> below.
                 </div>
               )}
 
