@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { db } from '../db/database';
-import { requireAuth, requireAdmin, getAuth } from '../middleware/security';
+import { requireAuth, requireAdmin, getAuth, signKioskToken, verifyKioskToken, verifyPin } from '../middleware/security';
 import { logAudit } from '../middleware/audit';
 import { LABOUR_OT_RATIO_LIMIT, LABOUR_OT_AMBER_HOURS, LABOUR_WORKED_RED_HOURS } from '../data/policy';
 import { PRIMARY_ADMIN_ID } from './adminAccess';
@@ -46,7 +46,7 @@ function formatSwitch(r: SwitchDbRow, today: string, nowIso: string) {
     workDate: r.work_date,
     year: r.year,
     week: r.week,
-    source: r.source === 'QR' ? 'QR' : 'MANUAL',
+    source: r.source === 'KIOSK' ? 'KIOSK' : r.source === 'QR' ? 'QR' : 'MANUAL',
     note: r.note,
     active: isOpen,
     durationMinutes,
@@ -161,6 +161,198 @@ router.post('/my-switches/end', requireAuth, (req: Request, res: Response) => {
     details: `Ended stint in ${deptName(open.to_department)} (${minutesBetween(open.switched_at, nowIso)} min)`,
   });
   res.json({ ok: true, ended: true, durationMinutes: minutesBetween(open.switched_at, nowIso) });
+});
+
+// ── Employee self-service: Personal Badge QR ───────────────────────────────
+
+function ensureBadgeToken(employeeId: string): string {
+  const row = db.prepare(`SELECT badge_token FROM employees WHERE id = ?`).get(employeeId) as { badge_token: string | null } | undefined;
+  if (row?.badge_token) return row.badge_token;
+  const tok = crypto.randomBytes(12).toString('base64url');
+  db.prepare(`UPDATE employees SET badge_token = ? WHERE id = ?`).run(tok, employeeId);
+  return tok;
+}
+
+// GET /api/labour/my-badge
+router.get('/my-badge', requireAuth, (req: Request, res: Response) => {
+  const auth = getAuth(req);
+  if (!auth) { res.status(401).json({ error: 'Not signed in' }); return; }
+  const emp = db.prepare(`SELECT id, name, employee_number, department, photo, role FROM employees WHERE id = ?`).get(auth.id) as
+    { id: string; name: string; employee_number: string | null; department: string; photo: string | null; role: string } | undefined;
+  if (!emp) { res.status(404).json({ error: 'Employee not found' }); return; }
+  const badgeToken = ensureBadgeToken(emp.id);
+  res.json({
+    employeeId: emp.id,
+    name: emp.name,
+    employeeNumber: emp.employee_number || '',
+    department: emp.department,
+    departmentLabel: deptName(emp.department),
+    photo: emp.photo || null,
+    badgeToken,
+    badgeCode: `HHR:BADGE:${badgeToken}`,
+  });
+});
+
+// ── Department Kiosk endpoints (scoped X-Kiosk-Token only, no HR access) ───
+
+function readKioskAuth(req: Request): { department: Department } | null {
+  const raw = String(req.headers['x-kiosk-token'] || req.query.kioskToken || '').trim();
+  if (!raw) return null;
+  const v = verifyKioskToken(raw);
+  if (!v || !isValidDept(v.department)) return null;
+  return { department: v.department };
+}
+
+// GET /api/labour/kiosk/info
+router.get('/kiosk/info', (req: Request, res: Response) => {
+  const kiosk = readKioskAuth(req);
+  if (!kiosk) { res.status(401).json({ error: 'Kiosk token is missing or expired. Ask HR to launch this kiosk again.' }); return; }
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const recentRows = db.prepare(`
+    SELECT s.*, e.name AS employee_name, e.employee_number, e.department AS home_department
+    FROM labour_dept_switches s
+    JOIN employees e ON e.id = s.employee_id
+    WHERE s.work_date = ? AND (s.to_department = ? OR s.from_department = ?)
+    ORDER BY s.switched_at DESC
+    LIMIT 12
+  `).all(today, kiosk.department, kiosk.department) as (SwitchDbRow & { employee_name: string; employee_number: string | null; home_department: string })[];
+  const activeCount = (db.prepare(`SELECT COUNT(*) AS c FROM labour_dept_switches WHERE work_date = ? AND to_department = ? AND ended_at IS NULL`).get(today, kiosk.department) as { c: number }).c;
+
+  res.json({
+    today,
+    department: kiosk.department,
+    departmentLabel: deptName(kiosk.department),
+    activeCount,
+    recentScans: recentRows.map(r => ({
+      ...formatSwitch(r, today, nowIso),
+      employeeName: r.employee_name,
+      employeeNumber: r.employee_number || '',
+      homeDepartmentLabel: deptName(r.home_department),
+    })),
+  });
+});
+
+// POST /api/labour/kiosk/scan  { badgeCode?, identifier?, pin?, action?: 'SWITCH' | 'END_SHIFT' }
+router.post('/kiosk/scan', (req: Request, res: Response) => {
+  const kiosk = readKioskAuth(req);
+  if (!kiosk) { res.status(401).json({ error: 'Kiosk token is missing or expired. Ask HR to launch this kiosk again.' }); return; }
+
+  const badgeRaw = String(req.body?.badgeCode ?? '').trim();
+  const identifier = String(req.body?.identifier ?? '').trim();
+  const pin = String(req.body?.pin ?? '').trim();
+  const action = req.body?.action === 'END_SHIFT' ? 'END_SHIFT' : 'SWITCH';
+
+  type EmpRow = { id: string; name: string; employee_number: string | null; department: string; photo: string | null; pin: string | null; active: number | null };
+  let emp: EmpRow | undefined;
+
+  if (badgeRaw) {
+    const token = badgeRaw.startsWith('HHR:BADGE:') ? badgeRaw.slice('HHR:BADGE:'.length).trim() : badgeRaw;
+    if (!token) { res.status(400).json({ error: 'Invalid badge QR code.' }); return; }
+    emp = db.prepare(`SELECT id, name, employee_number, department, photo, pin, active FROM employees WHERE badge_token = ? AND role != 'ADMIN'`).get(token) as EmpRow | undefined;
+    if (!emp) { res.status(404).json({ error: 'Badge QR not recognized. Ask HR to check your badge.' }); return; }
+  } else if (identifier && pin) {
+    const normId = normCode(identifier);
+    emp = db.prepare(`SELECT id, name, employee_number, department, photo, pin, active FROM employees
+      WHERE role != 'ADMIN' AND (LOWER(TRIM(employee_number)) = LOWER(?) OR LTRIM(TRIM(employee_number), '0') = ? OR LOWER(TRIM(name)) = LOWER(?))
+      LIMIT 1`).get(identifier, normId, identifier) as EmpRow | undefined;
+    if (!emp || !verifyPin(emp.pin, pin)) {
+      res.status(401).json({ error: 'Employee number or PIN did not match.' });
+      return;
+    }
+  } else {
+    res.status(400).json({ error: 'Scan your badge QR code or enter your Employee # and PIN.' });
+    return;
+  }
+
+  if (emp.active === 0) {
+    res.status(403).json({ error: 'This employee account is inactive.' });
+    return;
+  }
+
+  const today = todayInBC();
+  const nowIso = new Date().toISOString();
+  const { year, week } = isoWeekParts(today);
+  const open = db.prepare(`SELECT * FROM labour_dept_switches WHERE employee_id = ? AND work_date = ? AND ended_at IS NULL ORDER BY switched_at DESC LIMIT 1`).get(emp.id, today) as SwitchDbRow | undefined;
+
+  if (action === 'END_SHIFT') {
+    if (!open) {
+      res.json({
+        ok: true, action: 'END_SHIFT', ended: false,
+        employeeName: emp.name, employeeNumber: emp.employee_number || '', photo: emp.photo || null,
+        message: `${emp.name} has no active department switch to end.`,
+      });
+      return;
+    }
+    db.prepare(`UPDATE labour_dept_switches SET ended_at = ? WHERE id = ?`).run(nowIso, open.id);
+    const dur = minutesBetween(open.switched_at, nowIso);
+    logAudit(null, 'LABOUR_DEPT_SWITCH_END', {
+      targetType: 'labour', targetId: open.id, targetName: emp.name,
+      details: `Kiosk (${deptName(kiosk.department)}): ended stint in ${deptName(open.to_department)} (${dur} min)`,
+    });
+    res.json({
+      ok: true, action: 'END_SHIFT', ended: true, durationMinutes: dur,
+      employeeName: emp.name, employeeNumber: emp.employee_number || '', photo: emp.photo || null,
+      fromDepartmentLabel: deptName(open.to_department), toDepartmentLabel: deptName(emp.department),
+      message: `Ended shift in ${deptName(open.to_department)} (${dur} min recorded).`,
+    });
+    return;
+  }
+
+  // 10-second duplicate-scan cooldown so holding the badge up doesn't trigger an error
+  const lastScan = db.prepare(`SELECT * FROM labour_dept_switches WHERE employee_id = ? AND work_date = ? ORDER BY switched_at DESC LIMIT 1`).get(emp.id, today) as SwitchDbRow | undefined;
+  if (lastScan && lastScan.to_department === kiosk.department && (Date.now() - new Date(lastScan.switched_at).getTime()) < 10000) {
+    res.json({
+      ok: true, duplicate: true,
+      employeeName: emp.name, employeeNumber: emp.employee_number || '', photo: emp.photo || null,
+      fromDepartmentLabel: deptName(lastScan.from_department),
+      toDepartmentLabel: deptName(lastScan.to_department),
+      returningHome: lastScan.to_department === emp.department,
+      switchedAt: lastScan.switched_at,
+    });
+    return;
+  }
+
+  const fromDepartment = open ? open.to_department : emp.department;
+  if (fromDepartment === kiosk.department) {
+    res.status(409).json({
+      error: `${emp.name} is already working in ${deptName(kiosk.department)}.`,
+      employeeName: emp.name,
+      photo: emp.photo || null,
+    });
+    return;
+  }
+
+  const returningHome = kiosk.department === emp.department;
+  const id = crypto.randomUUID();
+  db.transaction(() => {
+    if (open) db.prepare(`UPDATE labour_dept_switches SET ended_at = ? WHERE id = ?`).run(nowIso, open.id);
+    db.prepare(`INSERT INTO labour_dept_switches (id, employee_id, from_department, to_department, switched_at, ended_at, work_date, year, week, source, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'KIOSK', NULL)`)
+      .run(id, emp!.id, fromDepartment, kiosk.department, nowIso, returningHome ? nowIso : null, today, year, week);
+  })();
+
+  logAudit(null, 'LABOUR_DEPT_SWITCH', {
+    targetType: 'labour',
+    targetId: id,
+    targetName: emp.name,
+    details: `${deptName(fromDepartment)} → ${deptName(kiosk.department)} (KIOSK)`,
+  });
+
+  res.status(201).json({
+    ok: true,
+    duplicate: false,
+    id,
+    employeeName: emp.name,
+    employeeNumber: emp.employee_number || '',
+    photo: emp.photo || null,
+    fromDepartment,
+    fromDepartmentLabel: deptName(fromDepartment),
+    toDepartment: kiosk.department,
+    toDepartmentLabel: deptName(kiosk.department),
+    returningHome,
+    switchedAt: nowIso,
+  });
 });
 
 router.use(requireAuth, requireAdmin, (req: Request, res: Response, next) => {
@@ -755,6 +947,45 @@ router.delete('/dept-switches/:id', (req: Request, res: Response) => {
   db.prepare(`DELETE FROM labour_dept_switches WHERE id = ?`).run(row.id);
   logAudit(req, 'LABOUR_DEPT_SWITCH_DELETE', { targetType: 'labour', targetId: row.id, targetName: row.name, details: `${row.work_date}: ${deptName(row.from_department)} → ${deptName(row.to_department)}` });
   res.json({ ok: true });
+});
+
+// POST /api/labour/kiosk/token  { department }  — generates a 90-day scoped token for a department tablet kiosk
+router.post('/kiosk/token', (req: Request, res: Response) => {
+  const dept = req.body?.department;
+  if (!isValidDept(dept)) { res.status(400).json({ error: 'Choose a valid department.' }); return; }
+  const token = signKioskToken(dept);
+  logAudit(req, 'LABOUR_KIOSK_LAUNCH', { targetType: 'labour', targetName: deptName(dept), details: `Launched ${deptName(dept)} department switch kiosk` });
+  res.json({ department: dept, departmentLabel: deptName(dept), token });
+});
+
+// GET /api/labour/badges  — active employee badge QR codes for printing physical lanyard badges
+router.get('/badges', (_req: Request, res: Response) => {
+  const rows = db.prepare(`SELECT id, name, employee_number, department, photo, badge_token FROM employees WHERE role != 'ADMIN' AND (active IS NULL OR active = 1) ORDER BY department, name COLLATE NOCASE`).all() as
+    { id: string; name: string; employee_number: string | null; department: string; photo: string | null; badge_token: string | null }[];
+  const badges = rows.map(r => {
+    const tok = r.badge_token || ensureBadgeToken(r.id);
+    return {
+      employeeId: r.id,
+      name: r.name,
+      employeeNumber: r.employee_number || '',
+      department: r.department,
+      departmentLabel: deptName(r.department),
+      photo: r.photo || null,
+      badgeToken: tok,
+      badgeCode: `HHR:BADGE:${tok}`,
+    };
+  });
+  res.json({ badges });
+});
+
+// POST /api/labour/badges/:employeeId/regenerate  — invalidates a lost badge and issues a new QR token
+router.post('/badges/:employeeId/regenerate', (req: Request, res: Response) => {
+  const emp = db.prepare(`SELECT id, name FROM employees WHERE id = ? AND role != 'ADMIN'`).get(req.params.employeeId) as { id: string; name: string } | undefined;
+  if (!emp) { res.status(404).json({ error: 'Employee not found.' }); return; }
+  const tok = crypto.randomBytes(12).toString('base64url');
+  db.prepare(`UPDATE employees SET badge_token = ? WHERE id = ?`).run(tok, emp.id);
+  logAudit(req, 'EMPLOYEE_BADGE_REGEN', { targetType: 'employee', targetId: emp.id, targetName: emp.name, details: 'Regenerated employee badge QR token' });
+  res.json({ ok: true, badgeToken: tok, badgeCode: `HHR:BADGE:${tok}` });
 });
 
 export default router;

@@ -77,7 +77,7 @@ export function areaOf(path: string): Area | null {
   if (p.startsWith('/loans')) return 'loans';
   if (p.startsWith('/vacation-pay')) return 'vacationPay';
   if (p.startsWith('/comms')) return 'messages';
-  if (p.startsWith('/labour') && !p.startsWith('/labour/my-switches')) return 'labour';
+  if (p.startsWith('/labour') && !p.startsWith('/labour/my-switches') && !p.startsWith('/labour/my-badge') && !p.startsWith('/labour/kiosk/info') && !p.startsWith('/labour/kiosk/scan')) return 'labour';
   if (p.startsWith('/audit')) return 'audit';
   if (p.startsWith('/export')) return 'backups';
   if (p.startsWith('/auth/admin-access')) return 'adminAccess';

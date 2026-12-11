@@ -5,6 +5,7 @@ import { authApi } from '../api/auth';
 import ProfileForm from './ProfileForm';
 import PhotoCapture from './PhotoCapture';
 import DocumentExpiryCard from './DocumentExpiryCard';
+import EmployeeBadgeCard from './EmployeeBadgeCard';
 import { AreaUpdates } from './EmployeeNotices';
 
 function ProfilePhotoCard() {
@@ -91,6 +92,7 @@ export default function ProfilePage({ embedded }: { embedded?: boolean } = {}) {
         </div>
       )}
       {user.role !== 'ADMIN' && <AreaUpdates area="profile" />}
+      {user.role !== 'ADMIN' && <EmployeeBadgeCard />}
       {user.role !== 'ADMIN' && <DocumentExpiryCard />}
       <ProfilePhotoCard />
       <div className="card p-6">

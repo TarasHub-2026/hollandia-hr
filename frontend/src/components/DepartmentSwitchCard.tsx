@@ -303,8 +303,8 @@ export default function DepartmentSwitchCard({ qrDepartment, onClearQr, onChange
                       {s.active ? <span className="text-blue-700">{fmtDur(s.durationMinutes)} (active)</span> : fmtDur(s.durationMinutes)}
                     </td>
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${s.source === 'QR' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>
-                        {s.source === 'QR' ? 'QR' : 'App'}
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${s.source === 'KIOSK' ? 'bg-violet-50 text-violet-700' : s.source === 'QR' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {s.source === 'KIOSK' ? 'Kiosk' : s.source === 'QR' ? 'QR' : 'App'}
                       </span>
                     </td>
                   </tr>

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  QrCode, Printer, Copy, Check, ArrowLeftRight, RefreshCw, Download, Trash2, Search, Users, Clock,
+  QrCode, Printer, Copy, Check, ArrowLeftRight, RefreshCw, Download, Trash2, Search, Users, Clock, Monitor, IdCard, RotateCcw, User,
 } from 'lucide-react';
 import { DEPARTMENTS, DEPARTMENT_LABELS } from '../types';
 import type { Department } from '../types';
 import { labourApi } from '../api/labour';
-import type { AdminDeptSwitchesResponse } from '../api/labour';
+import type { AdminDeptSwitchesResponse, EmployeeBadgeInfo } from '../api/labour';
 import { qrSvgString } from '../utils/qrCode';
+import { kioskTokenKey } from './DepartmentKioskPage';
 
 const errMsg = (e: unknown, d: string) =>
   (e as { response?: { data?: { error?: string } } })?.response?.data?.error || (e instanceof Error ? e.message : d);
@@ -91,6 +92,58 @@ function openPosterPrintWindow(depts: Department[]) {
   w.document.close();
 }
 
+function openBadgesPrintWindow(badges: EmployeeBadgeInfo[]) {
+  const cards = badges.map(b => {
+    const svg = qrSvgString(b.badgeCode, 170);
+    const photoHtml = b.photo
+      ? `<img class="photo" src="${b.photo}" alt="" />`
+      : `<div class="photo placeholder">${b.name.slice(0, 1).toUpperCase()}</div>`;
+    return `
+      <div class="badge">
+        <div class="b-head">HOLLANDIA GREENHOUSES</div>
+        <div class="b-top">
+          ${photoHtml}
+          <div class="b-info">
+            <div class="b-name">${b.name.replace(/</g, '&lt;')}</div>
+            <div class="b-meta">${b.employeeNumber ? `#${b.employeeNumber} · ` : ''}${b.departmentLabel}</div>
+          </div>
+        </div>
+        <div class="b-qr">${svg}</div>
+        <div class="b-foot">Scan at any Department Kiosk</div>
+      </div>
+    `;
+  }).join('');
+
+  const w = window.open('', '_blank', 'width=900,height=1050');
+  if (!w) { alert('Please allow pop-ups in your browser to print badges.'); return; }
+  w.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Hollandia Employee Badges</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px; font-family: Arial, Helvetica, sans-serif; color: #111827; background: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; max-width: 780px; margin: auto; }
+    .badge { border: 2px dashed #9ca3af; border-radius: 14px; overflow: hidden; text-align: center; page-break-inside: avoid; break-inside: avoid; padding-bottom: 12px; }
+    .b-head { background: #166534; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; padding: 8px; }
+    .b-top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 6px; text-align: left; }
+    .photo { width: 46px; height: 46px; border-radius: 50%; object-fit: cover; border: 2px solid #bbf7d0; flex-shrink: 0; }
+    .placeholder { display: flex; align-items: center; justify-content: center; background: #dcfce7; color: #166534; font-weight: 800; font-size: 18px; }
+    .b-name { font-size: 15px; font-weight: 800; color: #111827; }
+    .b-meta { font-size: 11px; color: #4b5563; margin-top: 2px; }
+    .b-qr { margin: 6px auto 4px; display: inline-block; padding: 6px; border: 2px solid #166534; border-radius: 10px; }
+    .b-foot { font-size: 10px; color: #6b7280; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="grid">${cards}</div>
+  <script>window.onload = function() { setTimeout(function() { window.print(); }, 150); };</script>
+</body>
+</html>`);
+  w.document.close();
+}
+
 function isoDaysAgo(today: string, days: number): string {
   const [y, m, d] = today.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d - days));
@@ -98,14 +151,17 @@ function isoDaysAgo(today: string, days: number): string {
 }
 
 export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
-  const [sub, setSub] = useState<'log' | 'qr'>('log');
+  const [sub, setSub] = useState<'log' | 'qr' | 'badges'>('log');
   const [range, setRange] = useState<'today' | '7d' | '30d' | 'all'>('7d');
   const [dept, setDept] = useState<string>('all');
   const [q, setQ] = useState('');
   const [data, setData] = useState<AdminDeptSwitchesResponse | null>(null);
+  const [badges, setBadges] = useState<EmployeeBadgeInfo[] | null>(null);
+  const [badgeQ, setBadgeQ] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copiedDept, setCopiedDept] = useState<string | null>(null);
+  const [kioskBusy, setKioskBusy] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -127,6 +183,60 @@ export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
   }, [range, dept]);
 
   useEffect(() => { load(); }, [load]);
+
+  const loadBadges = useCallback(async () => {
+    try {
+      const r = await labourApi.allBadges();
+      setBadges(r.badges);
+    } catch (e) {
+      setError(errMsg(e, 'Could not load employee badges.'));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sub === 'badges' && badges === null) void loadBadges();
+  }, [sub, badges, loadBadges]);
+
+  const launchKiosk = async (d: Department, copyOnly = false) => {
+    setKioskBusy(d);
+    setError('');
+    try {
+      const r = await labourApi.createKioskToken(d);
+      if (copyOnly) {
+        const url = `${appBaseUrl()}#kiosk-switch=${d}&token=${encodeURIComponent(r.token)}`;
+        await navigator.clipboard.writeText(url);
+        setCopiedDept(`kiosk-${d}`);
+        setTimeout(() => setCopiedDept(cur => (cur === `kiosk-${d}` ? null : cur)), 2500);
+      } else {
+        localStorage.setItem(kioskTokenKey(d), r.token);
+        window.location.hash = `#kiosk-switch=${d}`;
+      }
+    } catch (e) {
+      setError(errMsg(e, 'Could not launch department kiosk.'));
+    } finally {
+      setKioskBusy(null);
+    }
+  };
+
+  const regenBadge = async (emp: EmployeeBadgeInfo) => {
+    if (!confirm(`Regenerate badge QR code for ${emp.name}? Their old badge will stop working immediately.`)) return;
+    setBusyId(emp.employeeId);
+    try {
+      await labourApi.regenerateBadge(emp.employeeId);
+      await loadBadges();
+    } catch (e) {
+      setError(errMsg(e, 'Could not regenerate badge.'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filteredBadges = useMemo(() => {
+    if (!badges) return [];
+    const term = badgeQ.trim().toLowerCase();
+    if (!term) return badges;
+    return badges.filter(b => `${b.name} ${b.employeeNumber} ${b.departmentLabel}`.toLowerCase().includes(term));
+  }, [badges, badgeQ]);
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -198,13 +308,29 @@ export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
             onClick={() => setSub('qr')}
             className={`px-4 py-2 flex items-center gap-1.5 border-l border-gray-200 ${sub === 'qr' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
           >
-            <QrCode size={15} /> Department QR Codes ({DEPARTMENTS.length})
+            <QrCode size={15} /> Dept QR &amp; Kiosks ({DEPARTMENTS.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSub('badges')}
+            className={`px-4 py-2 flex items-center gap-1.5 border-l border-gray-200 ${sub === 'badges' ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+          >
+            <IdCard size={15} /> Employee Badges
           </button>
         </div>
 
         {sub === 'qr' ? (
           <button type="button" className="btn-primary text-sm" onClick={() => openPosterPrintWindow(DEPARTMENTS)}>
             <Printer size={15} /> Print All Department QR Posters
+          </button>
+        ) : sub === 'badges' ? (
+          <button
+            type="button"
+            className="btn-primary text-sm"
+            disabled={!filteredBadges.length}
+            onClick={() => openBadgesPrintWindow(filteredBadges)}
+          >
+            <Printer size={15} /> Print {badgeQ ? `Matching (${filteredBadges.length})` : `All Badges (${filteredBadges.length})`}
           </button>
         ) : (
           <div className="flex items-center gap-2">
@@ -237,27 +363,106 @@ export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
                   dangerouslySetInnerHTML={{ __html: c.svg }}
                 />
                 <p className="text-[10px] text-gray-400 break-all px-2">{c.url}</p>
-                <div className="flex items-center gap-2 w-full pt-1 mt-auto">
-                  <button
-                    type="button"
-                    className="btn-primary flex-1 !py-1.5 text-xs justify-center"
-                    onClick={() => openPosterPrintWindow([c.dept])}
-                  >
-                    <Printer size={13} /> Print Poster
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary !py-1.5 text-xs"
-                    onClick={() => copyLink(c.dept, c.url)}
-                    title="Copy direct switch link"
-                  >
-                    {copiedDept === c.dept ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    {copiedDept === c.dept ? 'Copied' : 'Link'}
-                  </button>
+                <div className="flex flex-col gap-2 w-full pt-1 mt-auto">
+                  {canEdit && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={kioskBusy === c.dept}
+                        className="btn-primary flex-1 !py-1.5 text-xs justify-center"
+                        onClick={() => launchKiosk(c.dept, false)}
+                        title="Open full-screen tablet camera kiosk for this department"
+                      >
+                        <Monitor size={13} /> {kioskBusy === c.dept ? 'Opening…' : 'Launch Kiosk'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={kioskBusy === c.dept}
+                        className="btn-secondary !py-1.5 text-xs"
+                        onClick={() => launchKiosk(c.dept, true)}
+                        title="Copy setup link to open this kiosk on another tablet"
+                      >
+                        {copiedDept === `kiosk-${c.dept}` ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                        {copiedDept === `kiosk-${c.dept}` ? 'Copied' : 'Kiosk URL'}
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="btn-secondary flex-1 !py-1.5 text-xs justify-center"
+                      onClick={() => openPosterPrintWindow([c.dept])}
+                    >
+                      <Printer size={13} /> Print Poster
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary !py-1.5 text-xs"
+                      onClick={() => copyLink(c.dept, c.url)}
+                      title="Copy direct switch link"
+                    >
+                      {copiedDept === c.dept ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                      {copiedDept === c.dept ? 'Copied' : 'QR Link'}
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
+        </div>
+      ) : sub === 'badges' ? (
+        <div className="space-y-4">
+          <div className="rounded-xl bg-brand-50 border border-brand-200 p-4 text-xs text-brand-900">
+            <strong>Employee Badge QR Codes:</strong> Every employee automatically has their badge QR code inside <strong>My Profile</strong> and via the <strong>My Badge QR</strong> button on their portal home screen. You can also print physical lanyard cards below.
+          </div>
+          <div className="card p-3 flex items-center gap-3">
+            <div className="relative flex-1 max-w-sm">
+              <Search size={14} className="absolute left-3 top-2.5 text-gray-400" />
+              <input className="form-input pl-8 text-xs" placeholder="Search employee name, #, department…" value={badgeQ} onChange={e => setBadgeQ(e.target.value)} />
+            </div>
+            <button type="button" className="btn-secondary text-xs ml-auto" onClick={loadBadges}><RefreshCw size={13} /> Refresh</button>
+          </div>
+          {!badges ? (
+            <p className="text-xs text-gray-400 text-center py-8">Loading employee badges…</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredBadges.map(b => (
+                <div key={b.employeeId} className="card p-4 flex flex-col items-center text-center space-y-2.5">
+                  <div className="flex items-center gap-2.5 w-full text-left">
+                    {b.photo ? (
+                      <img src={b.photo} alt="" className="w-10 h-10 rounded-full object-cover border border-gray-200 shrink-0" />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center shrink-0"><User size={18} /></div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-bold text-gray-900 text-sm truncate">{b.name}</p>
+                      <p className="text-[11px] text-gray-500 truncate">{b.employeeNumber ? `#${b.employeeNumber} · ` : ''}{b.departmentLabel}</p>
+                    </div>
+                  </div>
+                  <div
+                    className="p-2 rounded-xl border-2 border-brand-200 bg-white"
+                    dangerouslySetInnerHTML={{ __html: qrSvgString(b.badgeCode, 140) }}
+                  />
+                  <div className="flex items-center gap-2 w-full pt-1 mt-auto">
+                    <button type="button" className="btn-secondary flex-1 !py-1.5 text-xs justify-center" onClick={() => openBadgesPrintWindow([b])}>
+                      <Printer size={12} /> Print Card
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        disabled={busyId === b.employeeId}
+                        className="btn-secondary !py-1.5 text-xs text-gray-600"
+                        onClick={() => regenBadge(b)}
+                        title="Issue a new QR code (invalidates lost badge)"
+                      >
+                        <RotateCcw size={12} /> Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-5">
@@ -399,8 +604,8 @@ export default function LabourDeptSwitches({ canEdit }: { canEdit: boolean }) {
                         {s.active ? <span className="text-blue-700">{fmtDur(s.durationMinutes)} (active)</span> : fmtDur(s.durationMinutes)}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${s.source === 'QR' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-gray-100 text-gray-600'}`}>
-                          {s.source === 'QR' ? 'QR Scan' : 'App'}
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${s.source === 'KIOSK' ? 'bg-violet-50 text-violet-700 border border-violet-200' : s.source === 'QR' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-gray-100 text-gray-600'}`}>
+                          {s.source === 'KIOSK' ? 'Kiosk' : s.source === 'QR' ? 'QR Scan' : 'App'}
                         </span>
                       </td>
                       {canEdit && (

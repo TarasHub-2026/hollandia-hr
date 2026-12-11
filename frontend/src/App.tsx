@@ -29,6 +29,7 @@ import { Flower2 } from 'lucide-react';
 import type { ApplyBlock, Department } from './types';
 import { DEPARTMENTS } from './types';
 import FormsPage from './components/FormsPage';
+import DepartmentKioskPage, { kioskTokenKey } from './components/DepartmentKioskPage';
 import type { PortalSection, FormKind } from './components/EmployeePortal';
 
 const LEAVE_PARTS: Tab[] = ['block-capacity', 'away-today', 'season-blocks', 'no-leave'];
@@ -38,6 +39,18 @@ function parseQrDeptHash(hash: string): Department | null {
   if (!m) return null;
   const code = m[1].toUpperCase() as Department;
   return (DEPARTMENTS as string[]).includes(code) || code === 'LOGISTICS' ? code : null;
+}
+
+function parseKioskHash(hash: string): Department | null {
+  const m = (hash || '').match(/^#kiosk-switch=([A-Z0-9_]+)(?:&token=([^&]+))?$/i);
+  if (!m) return null;
+  const code = m[1].toUpperCase() as Department;
+  if (!((DEPARTMENTS as string[]).includes(code) || code === 'LOGISTICS')) return null;
+  if (m[2]) {
+    localStorage.setItem(kioskTokenKey(code), decodeURIComponent(m[2]));
+    window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}#kiosk-switch=${code}`);
+  }
+  return code;
 }
 
 /** HR: the Leaves card. The leave counts at the top and the dashboard-style leave cards share one load. */
@@ -55,6 +68,12 @@ function LeavesHub({ tab, onGo }: { tab: Tab; onGo: (t: Tab) => void }) {
 
 function MainApp() {
   const { user, isAdmin, can, loading } = useAuth();
+
+  const [kioskDept, setKioskDept] = useState<Department | null>(() => parseKioskHash(window.location.hash));
+  const exitKiosk = () => {
+    setKioskDept(null);
+    window.history.replaceState({}, '', window.location.pathname + window.location.search);
+  };
 
   const [qrDept, setQrDept] = useState<Department | null>(() => parseQrDeptHash(window.location.hash));
   const clearQrDept = () => {
@@ -100,6 +119,8 @@ function MainApp() {
 
   useEffect(() => {
     const handleHash = () => {
+      const k = parseKioskHash(window.location.hash);
+      if (k) { setKioskDept(k); return; }
       const d = parseQrDeptHash(window.location.hash);
       if (d) {
         setQrDept(d);
@@ -113,6 +134,11 @@ function MainApp() {
     window.addEventListener('hashchange', handleHash);
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
+
+  // Mounted department kiosk tablets run directly using their scoped kiosk token (no HR login required).
+  if (kioskDept) {
+    return <DepartmentKioskPage department={kioskDept} onExit={exitKiosk} />;
+  }
 
   if (loading) {
     return (

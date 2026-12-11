@@ -23,7 +23,8 @@ function loadSecret(): string {
   }
 }
 const SECRET = loadSecret();
-const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;       // 30 days so personal phones rarely need to re-login
+const KIOSK_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days for mounted department tablets
 
 const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url');
 const sign = (data: string) => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
@@ -41,8 +42,29 @@ export function verifyToken(token: string): { id: string; role: string } | null 
     const a = Buffer.from(sig), b = Buffer.from(expected);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload.exp || payload.exp < Date.now()) return null;
+    if (!payload.exp || payload.exp < Date.now() || payload.kind === 'kiosk') return null;
     return { id: payload.id, role: payload.role };
+  } catch {
+    return null;
+  }
+}
+
+/** Signs a scoped token for a department switch kiosk tablet (cannot access HR data, only kiosk switch endpoints). */
+export function signKioskToken(department: string): string {
+  const body = b64u(JSON.stringify({ kind: 'kiosk', department, exp: Date.now() + KIOSK_TOKEN_TTL_MS }));
+  return `${body}.${sign(body)}`;
+}
+
+export function verifyKioskToken(token: string): { department: string } | null {
+  try {
+    const [body, sig] = token.split('.');
+    if (!body || !sig) return null;
+    const expected = sign(body);
+    const a = Buffer.from(sig), b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (payload.kind !== 'kiosk' || !payload.department || !payload.exp || payload.exp < Date.now()) return null;
+    return { department: String(payload.department) };
   } catch {
     return null;
   }

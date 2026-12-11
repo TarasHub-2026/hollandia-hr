@@ -38,7 +38,7 @@ app.use(cors({
     return callback(new Error(`CORS: origin ${origin} not allowed`));
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Kiosk-Token'],
 }));
 app.set('trust proxy', 1);
 app.use((_req, res, next) => {

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { db } from './database';
 
 export function runMigrations(): void {
@@ -638,6 +639,22 @@ export function runMigrations(): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_emp ON labour_dept_switches(employee_id, work_date DESC)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_week ON labour_dept_switches(year, week)`);
   db.exec(`CREATE INDEX IF NOT EXISTS idx_dept_switches_date ON labour_dept_switches(work_date DESC)`);
+
+  // Employee Badge QR token (used for ~2-second hands-free scanning at department kiosks).
+  const badgeCols = db.prepare(`PRAGMA table_info(employees)`).all() as { name: string }[];
+  if (!badgeCols.find(c => c.name === 'badge_token')) {
+    db.exec(`ALTER TABLE employees ADD COLUMN badge_token TEXT`);
+    console.log('[DB] Added badge_token column to employees.');
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_badge_token ON employees(badge_token) WHERE badge_token IS NOT NULL`);
+  const missingBadges = db.prepare(`SELECT id FROM employees WHERE role != 'ADMIN' AND (badge_token IS NULL OR badge_token = '')`).all() as { id: string }[];
+  if (missingBadges.length) {
+    const upd = db.prepare(`UPDATE employees SET badge_token = ? WHERE id = ?`);
+    db.transaction(() => {
+      for (const e of missingBadges) upd.run(crypto.randomBytes(12).toString('base64url'), e.id);
+    })();
+    console.log(`[DB] Generated badge QR tokens for ${missingBadges.length} employee(s).`);
+  }
 
   // Seed default HR Administrator account if none exists
   const adminUser = db.prepare(`SELECT * FROM employees WHERE role = 'ADMIN'`).get();

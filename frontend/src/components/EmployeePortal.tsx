@@ -2,7 +2,7 @@ import { localDate, leaveDays } from '../utils/dates';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Calendar, CheckCircle2, Clock, XCircle, AlertTriangle, RefreshCw, Ban, Printer,
-  UserCog, CalendarDays, HandCoins, Banknote, X, ChevronDown, PartyPopper, MessageSquare, FileText, BookOpen, ArrowLeftRight,
+  UserCog, CalendarDays, HandCoins, Banknote, X, ChevronDown, PartyPopper, MessageSquare, FileText, BookOpen, ArrowLeftRight, QrCode,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCommsSummary } from '../api/comms';
@@ -25,6 +25,9 @@ import ProfilePage from './ProfilePage';
 import LoanPage from './LoanPage';
 import VacationPayPage from './VacationPayPage';
 import DepartmentSwitchCard from './DepartmentSwitchCard';
+import { EmployeeBadgeModal } from './EmployeeBadgeCard';
+import { labourApi } from '../api/labour';
+import type { EmployeeBadgeInfo } from '../api/labour';
 import type { DateChange, Department } from '../types';
 
 /** The cards on My Dashboard. */
@@ -144,6 +147,17 @@ function MyLeaveRecords() {
 export default function EmployeePortal({ open, onOpen, onOpenForm, qrDepartment, onClearQr }: Props) {
   const { user } = useAuth();
   const [activeDeptLabel, setActiveDeptLabel] = useState<string | null>(null);
+  const [badgeInfo, setBadgeInfo] = useState<EmployeeBadgeInfo | null>(null);
+  const [showBadge, setShowBadge] = useState(false);
+
+  const openMyBadge = async () => {
+    if (badgeInfo) { setShowBadge(true); return; }
+    try {
+      const b = await labourApi.myBadge();
+      setBadgeInfo(b);
+      setShowBadge(true);
+    } catch { /* ignore */ }
+  };
   const notices = useNoticeList();
   const badges = unreadByArea(notices);
   const comms = useCommsSummary(true);
@@ -200,9 +214,9 @@ export default function EmployeePortal({ open, onOpen, onOpenForm, qrDepartment,
 
       {/* Welcome */}
       <div className="card p-5 md:p-7 bg-gradient-to-r from-brand-800 to-brand-900 text-white shadow-lg">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           {user.photo && <img src={user.photo} alt="" className="w-14 h-14 md:w-16 md:h-16 rounded-full object-cover border-2 border-white/40 shrink-0" />}
-          <div className="space-y-1.5 min-w-0">
+          <div className="space-y-1.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-brand-100">{DEPARTMENT_LABELS[user.department]}</span>
               <span className="text-xs text-brand-200">Hired {new Date(user.hireDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} ({tenureYears} yrs)</span>
@@ -210,7 +224,15 @@ export default function EmployeePortal({ open, onOpen, onOpenForm, qrDepartment,
             <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Welcome, {user.name}</h1>
             <p className="text-xs md:text-sm text-brand-200">Open a card below to see your profile, leave, loan, vacation pay, and announcements and messages from HR. To apply for something, open <strong className="text-white">Forms</strong>.</p>
           </div>
+          <button
+            type="button"
+            onClick={openMyBadge}
+            className="px-4 py-2.5 rounded-xl bg-white text-brand-900 font-bold text-sm shadow-md hover:bg-brand-50 transition-colors flex items-center gap-2 shrink-0"
+          >
+            <QrCode size={18} className="text-brand-700" /> My Badge QR
+          </button>
         </div>
+        {showBadge && badgeInfo && <EmployeeBadgeModal badge={badgeInfo} onClose={() => setShowBadge(false)} />}
         {greetings.map(g => (
           <div key={g.id} className="mt-4 rounded-lg bg-white/15 px-3 py-2 text-sm flex items-start gap-2">
             <PartyPopper size={16} className="shrink-0 mt-0.5 text-yellow-300" />

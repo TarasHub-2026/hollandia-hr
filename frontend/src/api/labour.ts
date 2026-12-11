@@ -58,7 +58,55 @@ export const labourApi = {
   deptSwitches: (params?: { from?: string; to?: string; year?: number; week?: number; department?: string }) =>
     api.get<AdminDeptSwitchesResponse>('/api/labour/dept-switches', { params }).then(r => r.data),
   deleteDeptSwitch: (id: string) => api.delete<{ ok: boolean }>(`/api/labour/dept-switches/${encodeURIComponent(id)}`).then(r => r.data),
+  myBadge: () => api.get<EmployeeBadgeInfo>('/api/labour/my-badge').then(r => r.data),
+  createKioskToken: (department: string) =>
+    api.post<{ department: string; departmentLabel: string; token: string }>('/api/labour/kiosk/token', { department }).then(r => r.data),
+  kioskInfo: (kioskToken: string) =>
+    api.get<KioskInfoResponse>('/api/labour/kiosk/info', { headers: { 'X-Kiosk-Token': kioskToken } }).then(r => r.data),
+  kioskScan: (kioskToken: string, payload: { badgeCode?: string; identifier?: string; pin?: string; action?: 'SWITCH' | 'END_SHIFT' }) =>
+    api.post<KioskScanResponse>('/api/labour/kiosk/scan', payload, { headers: { 'X-Kiosk-Token': kioskToken } }).then(r => r.data),
+  allBadges: () => api.get<{ badges: EmployeeBadgeInfo[] }>('/api/labour/badges').then(r => r.data),
+  regenerateBadge: (employeeId: string) =>
+    api.post<{ ok: boolean; badgeToken: string; badgeCode: string }>(`/api/labour/badges/${encodeURIComponent(employeeId)}/regenerate`).then(r => r.data),
 };
+
+export interface EmployeeBadgeInfo {
+  employeeId: string;
+  name: string;
+  employeeNumber: string;
+  department: string;
+  departmentLabel: string;
+  photo: string | null;
+  badgeToken: string;
+  badgeCode: string;
+}
+
+export interface KioskInfoResponse {
+  today: string;
+  department: string;
+  departmentLabel: string;
+  activeCount: number;
+  recentScans: (DeptSwitchItem & { employeeName: string; employeeNumber: string; homeDepartmentLabel: string })[];
+}
+
+export interface KioskScanResponse {
+  ok: boolean;
+  duplicate?: boolean;
+  action?: 'SWITCH' | 'END_SHIFT';
+  ended?: boolean;
+  durationMinutes?: number;
+  id?: string;
+  employeeName: string;
+  employeeNumber: string;
+  photo: string | null;
+  fromDepartment?: string;
+  fromDepartmentLabel?: string;
+  toDepartment?: string;
+  toDepartmentLabel?: string;
+  returningHome?: boolean;
+  switchedAt?: string;
+  message?: string;
+}
 
 export interface DeptSwitchItem {
   id: string;
@@ -72,7 +120,7 @@ export interface DeptSwitchItem {
   workDate: string;
   year: number;
   week: number;
-  source: 'QR' | 'MANUAL';
+  source: 'KIOSK' | 'QR' | 'MANUAL';
   note: string | null;
   active: boolean;
   durationMinutes: number | null;
